@@ -1,0 +1,239 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public-safe collaborator display profile without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "photoUrl", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user settings and PII isolated under user private subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "seededDefaultSpace": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "theme", "updatedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "User-scoped index of spaces the user belongs to.",
+      "type": "object",
+      "properties": {
+        "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "visibility": { "type": "string", "enum": ["private", "shared"] },
+        "role": { "type": "string", "enum": ["owner", "editor", "viewer"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spaceId", "spaceName", "visibility", "role", "joinedAt"]
+    },
+    "Space": {
+      "title": "Space",
+      "description": "Private or shared collaborative decision space.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "visibility": { "type": "string", "enum": ["private", "shared"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "description", "visibility", "ownerId", "ownerName", "createdAt", "updatedAt"]
+    },
+    "SpaceMember": {
+      "title": "SpaceMember",
+      "description": "Authoritative membership and role record for a space.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["owner", "editor", "viewer"] },
+        "inviteCode": { "type": "string", "maxLength": 64 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "photoUrl", "role", "inviteCode", "joinedAt"]
+    },
+    "SpaceInvite": {
+      "title": "SpaceInvite",
+      "description": "Shareable or email-targeted invite to join a shared space.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["editor", "viewer"] },
+        "invitedEmail": { "type": "string", "maxLength": 254 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "spaceId", "spaceName", "role", "invitedEmail", "createdBy", "createdByName", "active", "createdAt"]
+    },
+    "Collection": {
+      "title": "Collection",
+      "description": "Category or occasion grouping inside a space.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "occasion": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "spaceId", "title", "occasion", "description", "createdBy", "createdAt", "updatedAt"]
+    },
+    "LoopNode": {
+      "title": "LoopNode",
+      "description": "A Loop root item, parallel choice alternative, variant, or subtopic branch.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "collectionId": { "type": "string", "maxLength": 128 },
+        "rootLoopId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "depth": { "type": "integer" },
+        "nodeType": { "type": "string", "enum": ["loop", "alternative", "variant", "subtopic"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "url": { "type": "string", "maxLength": 1000 },
+        "source": { "type": "string", "maxLength": 120 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "price": { "type": "string", "maxLength": 40 },
+        "currency": { "type": "string", "maxLength": 12 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "specs": { "type": "object" },
+        "decisionStatus": { "type": "string", "enum": ["exploring", "shortlisted", "selected", "rejected", "postponed", "finalized"] },
+        "decisionReason": { "type": "string", "maxLength": 500 },
+        "decidedBy": { "type": "string", "maxLength": 128 },
+        "decidedByName": { "type": "string", "maxLength": 100 },
+        "decidedAt": { "type": "string", "maxLength": 40 },
+        "sharerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sharerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "messageCount": { "type": "integer" },
+        "pendingRequestCount": { "type": "integer" },
+        "needsResponseFrom": { "type": "string", "maxLength": 128 },
+        "reminderAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "spaceId", "collectionId", "rootLoopId", "parentId", "depth",
+        "nodeType", "title", "url", "source", "imageUrl", "price", "currency",
+        "notes", "specs", "decisionStatus", "decisionReason", "decidedBy",
+        "decidedByName", "decidedAt", "sharerId", "sharerName", "messageCount",
+        "pendingRequestCount", "needsResponseFrom", "reminderAt", "createdAt", "updatedAt"
+      ]
+    },
+    "BranchMessage": {
+      "title": "BranchMessage",
+      "description": "Isolated message or request inside a specific Loop node thread.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nodeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rootLoopId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorPhoto": { "type": "string", "maxLength": 500 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "messageType": { "type": "string", "enum": ["comment", "request", "decision_event"] },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToAuthor": { "type": "string", "maxLength": 100 },
+        "replyToExcerpt": { "type": "string", "maxLength": 160 },
+        "requestedFromId": { "type": "string", "maxLength": 128 },
+        "requestedFromName": { "type": "string", "maxLength": 100 },
+        "resolved": { "type": "boolean" },
+        "decisionSnapshot": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "spaceId", "nodeId", "rootLoopId", "authorId", "authorName",
+        "authorPhoto", "body", "messageType", "replyToId", "replyToAuthor",
+        "replyToExcerpt", "requestedFromId", "requestedFromName", "resolved",
+        "decisionSnapshot", "createdAt", "updatedAt"
+      ]
+    },
+    "DecisionEvent": {
+      "title": "DecisionEvent",
+      "description": "Immutable decision history entry for a node.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nodeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rootLoopId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromStatus": { "type": "string", "maxLength": 40 },
+        "toStatus": { "type": "string", "enum": ["exploring", "shortlisted", "selected", "rejected", "postponed", "finalized"] },
+        "reason": { "type": "string", "maxLength": 500 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "spaceId", "nodeId", "rootLoopId", "fromStatus", "toStatus", "reason", "actorId", "actorName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public collaborator display profiles without PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Owner-only private user profile and PII."
+    },
+    "/users/{userId}/memberships/{spaceId}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "User-scoped space membership index."
+    },
+    "/spaces/{spaceId}": {
+      "schema": { "$ref": "#/entities/Space" },
+      "description": "Private or shared collaborative spaces."
+    },
+    "/spaces/{spaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/SpaceMember" },
+      "description": "Authoritative space members and RBAC roles."
+    },
+    "/spaceInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/SpaceInvite" },
+      "description": "Invite links and email-restricted space invitations."
+    },
+    "/spaces/{spaceId}/collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/Collection" },
+      "description": "Occasions and categories inside a space."
+    },
+    "/spaces/{spaceId}/nodes/{nodeId}": {
+      "schema": { "$ref": "#/entities/LoopNode" },
+      "description": "Loops, parallel choices, variants, and subtopics."
+    },
+    "/spaces/{spaceId}/nodes/{nodeId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/BranchMessage" },
+      "description": "Isolated branch discussion threads."
+    },
+    "/spaces/{spaceId}/nodes/{nodeId}/decisions/{decisionId}": {
+      "schema": { "$ref": "#/entities/DecisionEvent" },
+      "description": "Immutable decision audit trail per node."
+    }
+  }
+}

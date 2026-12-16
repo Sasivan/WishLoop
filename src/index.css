@@ -1,0 +1,164 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: "Manrope";
+  src: url("/src/assets/saasto/fonts/manrope-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Manrope";
+  src: url("/src/assets/saasto/fonts/manrope-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Manrope";
+  src: url("/src/assets/saasto/fonts/manrope-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-display: "Manrope", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Manrope", "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  font-family: var(--font-sans);
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(113, 113, 122, 0.35) transparent;
+}
+
+.dark html,
+html.dark {
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+/* Global & utility sleek thin scrollbars */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.28);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(225, 29, 88, 0.55);
+}
+
+.dark *::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.dark *::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 36, 105, 0.65);
+}
+
+.saasto-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(113, 113, 122, 0.3) transparent;
+}
+
+.dark .saasto-scrollbar {
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono, .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.perspective-1200 {
+  perspective: 1200px;
+}
+
+.saasto-grain {
+  background-image: url("/src/assets/saasto/noise.png");
+  background-repeat: repeat;
+  background-size: 180px 180px;
+}
+
+.saasto-hero-glow {
+  background: radial-gradient(68% 58% at 50% 0%, rgba(255, 36, 105, 0.24) 0%, rgba(184, 24, 77, 0.08) 46%, transparent 78%);
+}
+
+.dark .saasto-hero-glow {
+  background: radial-gradient(68% 58% at 50% 0%, rgba(255, 36, 105, 0.36) 0%, rgba(184, 24, 77, 0.14) 48%, transparent 80%);
+}
+
+.saasto-frame-glow {
+  background: linear-gradient(180deg, rgba(255, 64, 129, 0.24) 0%, rgba(184, 24, 77, 0.08) 45%, transparent 100%);
+}
+
+.dark .saasto-frame-glow {
+  background: linear-gradient(180deg, rgba(255, 64, 129, 0.36) 0%, rgba(184, 24, 77, 0.14) 45%, rgba(1, 1, 1, 0) 100%);
+}
+
+.saasto-pink-strip {
+  background: linear-gradient(95deg, #B8184D 0%, #FF2469 52%, #FF4081 100%);
+}
+
+@keyframes saasto-marquee-left {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes saasto-marquee-right {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-marquee-left {
+  animation: saasto-marquee-left 38s linear infinite;
+}
+
+.animate-marquee-right {
+  animation: saasto-marquee-right 42s linear infinite;
+}
+
+.marquee-group:hover .animate-marquee-left,
+.marquee-group:hover .animate-marquee-right {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-marquee-left,
+  .animate-marquee-right {
+    animation: none !important;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

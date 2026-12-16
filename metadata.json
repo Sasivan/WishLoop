@@ -1,0 +1,8 @@
+{
+  "name": "WishLoop",
+  "description": "Collaborative link sharing, nested option discussions, and group decision tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

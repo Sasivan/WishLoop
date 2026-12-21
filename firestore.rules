@@ -24,6 +24,10 @@ service cloud.firestore {
       return id is string && id.size() >= 6 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidUsernameId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 24 && id.matches('^[a-z0-9_]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -52,14 +56,85 @@ service cloud.firestore {
       return isSpaceMember(spaceId) && (memberDoc(spaceId).data.role == 'owner' || memberDoc(spaceId).data.role == 'editor');
     }
 
+    function isFriendOfCaller(friendUid) {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)/friends/$(friendUid));
+    }
+
+    function isValidVisibility(v) {
+      return v == 'private' || v == 'shared' || v == 'public';
+    }
+
+    function isValidUidList(arr) {
+      return arr is list
+        && arr.size() <= 50
+        && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isPublicSpace(spaceId) {
+      return get(/databases/$(database)/documents/spaces/$(spaceId)).data.visibility == 'public';
+    }
+
     // --- Validation Blueprints ---
     function isValidUserPublic(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'photoUrl', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'usernameLower', 'displayName', 'photoUrl', 'headline', 'bio', 'location', 'website', 'createdAt', 'updatedAt'])
         && data.uid == userId
+        && data.uid == request.auth.uid
+        && (!('username' in data) || isValidUsernameId(data.username))
+        && (!('usernameLower' in data) || isValidUsernameId(data.usernameLower))
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && (!('headline' in data) || (data.headline is string && data.headline.size() <= 100))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 80))
+        && (!('website' in data) || (data.website is string && data.website.size() <= 240))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameRecord(data, usernameId) {
+      return data.keys().hasAll(['usernameLower', 'username', 'uid', 'displayName', 'photoUrl', 'createdAt'])
+        && data.keys().hasOnly(['usernameLower', 'username', 'uid', 'displayName', 'photoUrl', 'createdAt'])
+        && data.usernameLower == usernameId
+        && data.username == usernameId
+        && isValidUsernameId(usernameId)
         && data.uid == request.auth.uid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
         && data.photoUrl is string && data.photoUrl.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendRecord(data, friendUid) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'photoUrl', 'addedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'displayName', 'photoUrl', 'addedAt'])
+        && data.uid == friendUid
+        && isValidId(data.uid)
+        && isValidUsernameId(data.username)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && data.addedAt is timestamp;
+    }
+
+    function isValidFriendRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'fromUid', 'fromUsername', 'fromDisplayName', 'fromPhotoUrl',
+          'toUid', 'toUsername', 'toDisplayName', 'toPhotoUrl', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'fromUid', 'fromUsername', 'fromDisplayName', 'fromPhotoUrl',
+          'toUid', 'toUsername', 'toDisplayName', 'toPhotoUrl', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id == requestId
+        && isValidId(data.fromUid)
+        && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && isValidUsernameId(data.fromUsername)
+        && isValidUsernameId(data.toUsername)
+        && data.fromDisplayName is string && data.fromDisplayName.size() >= 1 && data.fromDisplayName.size() <= 100
+        && data.toDisplayName is string && data.toDisplayName.size() >= 1 && data.toDisplayName.size() <= 100
+        && data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 500
+        && data.toPhotoUrl is string && data.toPhotoUrl.size() <= 500
+        && (data.status == 'pending' || data.status == 'accepted' || data.status == 'declined')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -80,18 +155,19 @@ service cloud.firestore {
         && data.keys().hasOnly(['spaceId', 'spaceName', 'visibility', 'role', 'joinedAt'])
         && data.spaceId == spaceId
         && data.spaceName is string && data.spaceName.size() >= 1 && data.spaceName.size() <= 120
-        && (data.visibility == 'private' || data.visibility == 'shared')
+        && isValidVisibility(data.visibility)
         && (data.role == 'owner' || data.role == 'editor' || data.role == 'viewer')
         && data.joinedAt is timestamp;
     }
 
     function isValidSpace(data, spaceId) {
       return data.keys().hasAll(['id', 'name', 'description', 'visibility', 'ownerId', 'ownerName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'description', 'visibility', 'ownerId', 'ownerName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'visibility', 'sharedWithUids', 'ownerId', 'ownerName', 'createdAt', 'updatedAt'])
         && data.id == spaceId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.description is string && data.description.size() <= 400
-        && (data.visibility == 'private' || data.visibility == 'shared')
+        && isValidVisibility(data.visibility)
+        && (!('sharedWithUids' in data) || isValidUidList(data.sharedWithUids))
         && isValidId(data.ownerId)
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100
         && data.createdAt is timestamp
@@ -126,12 +202,16 @@ service cloud.firestore {
 
     function isValidCollection(data, spaceId, collectionId) {
       return data.keys().hasAll(['id', 'spaceId', 'title', 'occasion', 'description', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'spaceId', 'title', 'occasion', 'description', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'spaceId', 'title', 'occasion', 'description', 'visibility', 'parentId', 'kind', 'sharedWithUids', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == collectionId
         && data.spaceId == spaceId
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
         && data.occasion is string && data.occasion.size() <= 80
         && data.description is string && data.description.size() <= 300
+        && (!('visibility' in data) || isValidVisibility(data.visibility))
+        && (!('parentId' in data) || (data.parentId is string && data.parentId.size() <= 128))
+        && (!('kind' in data) || (data.kind == 'folder' || data.kind == 'page'))
+        && (!('sharedWithUids' in data) || isValidUidList(data.sharedWithUids))
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -150,8 +230,12 @@ service cloud.firestore {
           'nodeType', 'title', 'url', 'source', 'imageUrl', 'price', 'currency',
           'notes', 'specs', 'decisionStatus', 'decisionReason', 'decidedBy',
           'decidedByName', 'decidedAt', 'sharerId', 'sharerName', 'messageCount',
-          'pendingRequestCount', 'needsResponseFrom', 'reminderAt', 'createdAt', 'updatedAt'
+          'pendingRequestCount', 'needsResponseFrom', 'reminderAt', 'visibility', 'sharedWithUids',
+          'mediaItems', 'createdAt', 'updatedAt'
         ])
+        && (!('visibility' in data) || isValidVisibility(data.visibility))
+        && (!('sharedWithUids' in data) || isValidUidList(data.sharedWithUids))
+        && (!('mediaItems' in data) || (data.mediaItems is list && data.mediaItems.size() <= 20))
         && data.id == nodeId
         && data.spaceId == spaceId
         && data.collectionId is string && data.collectionId.size() <= 128
@@ -236,19 +320,149 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidChatChannel(data, spaceId, channelId) {
+      return data.keys().hasAll(['id', 'spaceId', 'name', 'description', 'isDefault', 'createdBy', 'lastMessageText', 'lastMessageAuthor', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'spaceId', 'name', 'description', 'isDefault', 'createdBy', 'lastMessageText', 'lastMessageAuthor', 'lastMessageAt', 'createdAt', 'updatedAt'])
+        && data.id == channelId
+        && data.spaceId == spaceId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 64
+        && data.description is string && data.description.size() <= 240
+        && data.isDefault is bool
+        && isValidId(data.createdBy)
+        && data.lastMessageText is string && data.lastMessageText.size() <= 200
+        && data.lastMessageAuthor is string && data.lastMessageAuthor.size() <= 100
+        && (!('lastMessageAt' in data) || data.lastMessageAt == null || data.lastMessageAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, spaceId, channelId, messageId) {
+      return data.keys().hasAll([
+          'id', 'spaceId', 'channelId', 'authorId', 'authorName', 'authorPhoto',
+          'body', 'messageKind', 'codeLanguage', 'attachmentTitle', 'attachmentUrl',
+          'attachmentRefId', 'attachmentRefKind', 'replyToId', 'replyToAuthor',
+          'replyToExcerpt', 'reactions', 'pinned', 'edited', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'channelId', 'authorId', 'authorName', 'authorPhoto',
+          'body', 'messageKind', 'codeLanguage', 'attachmentTitle', 'attachmentUrl',
+          'attachmentRefId', 'attachmentRefKind', 'replyToId', 'replyToAuthor',
+          'replyToExcerpt', 'reactions', 'pinned', 'edited', 'createdAt', 'updatedAt'
+        ])
+        && data.id == messageId
+        && data.spaceId == spaceId
+        && data.channelId == channelId
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorPhoto is string && data.authorPhoto.size() <= 500
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && (data.messageKind == 'text' || data.messageKind == 'code' || data.messageKind == 'item' || data.messageKind == 'image')
+        && data.codeLanguage is string && data.codeLanguage.size() <= 24
+        && data.attachmentTitle is string && data.attachmentTitle.size() <= 160
+        && data.attachmentUrl is string && data.attachmentUrl.size() <= 1000
+        && data.attachmentRefId is string && data.attachmentRefId.size() <= 128
+        && (data.attachmentRefKind == '' || data.attachmentRefKind == 'node' || data.attachmentRefKind == 'collection')
+        && data.replyToId is string && data.replyToId.size() <= 128
+        && data.replyToAuthor is string && data.replyToAuthor.size() <= 100
+        && data.replyToExcerpt is string && data.replyToExcerpt.size() <= 160
+        && data.reactions is map && data.reactions.size() <= 20
+        && data.pinned is bool
+        && data.edited is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectChat(data, chatId) {
+      return data.keys().hasAll(['id', 'uidA', 'uidB', 'nameA', 'nameB', 'photoA', 'photoB', 'lastMessageText', 'lastMessageAuthor', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uidA', 'uidB', 'nameA', 'nameB', 'photoA', 'photoB', 'lastMessageText', 'lastMessageAuthor', 'lastMessageAt', 'createdAt', 'updatedAt'])
+        && data.id == chatId
+        && isValidId(data.uidA)
+        && isValidId(data.uidB)
+        && data.uidA != data.uidB
+        && chatId == (data.uidA + '__' + data.uidB)
+        && data.nameA is string && data.nameA.size() >= 1 && data.nameA.size() <= 100
+        && data.nameB is string && data.nameB.size() >= 1 && data.nameB.size() <= 100
+        && data.photoA is string && data.photoA.size() <= 500
+        && data.photoB is string && data.photoB.size() <= 500
+        && data.lastMessageText is string && data.lastMessageText.size() <= 200
+        && data.lastMessageAuthor is string && data.lastMessageAuthor.size() <= 100
+        && (!('lastMessageAt' in data) || data.lastMessageAt == null || data.lastMessageAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectChatMessage(data, chatId, messageId) {
+      return data.keys().hasAll([
+          'id', 'chatId', 'authorId', 'authorName', 'authorPhoto',
+          'body', 'messageKind', 'codeLanguage', 'attachmentTitle', 'attachmentUrl',
+          'attachmentRefId', 'attachmentRefKind', 'replyToId', 'replyToAuthor',
+          'replyToExcerpt', 'reactions', 'pinned', 'edited', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'chatId', 'authorId', 'authorName', 'authorPhoto',
+          'body', 'messageKind', 'codeLanguage', 'attachmentTitle', 'attachmentUrl',
+          'attachmentRefId', 'attachmentRefKind', 'replyToId', 'replyToAuthor',
+          'replyToExcerpt', 'reactions', 'pinned', 'edited', 'createdAt', 'updatedAt'
+        ])
+        && data.id == messageId
+        && data.chatId == chatId
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorPhoto is string && data.authorPhoto.size() <= 500
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && (data.messageKind == 'text' || data.messageKind == 'code' || data.messageKind == 'item' || data.messageKind == 'image')
+        && data.codeLanguage is string && data.codeLanguage.size() <= 24
+        && data.attachmentTitle is string && data.attachmentTitle.size() <= 160
+        && data.attachmentUrl is string && data.attachmentUrl.size() <= 1000
+        && data.attachmentRefId is string && data.attachmentRefId.size() <= 128
+        && (data.attachmentRefKind == '' || data.attachmentRefKind == 'node' || data.attachmentRefKind == 'collection')
+        && data.replyToId is string && data.replyToId.size() <= 128
+        && data.replyToAuthor is string && data.replyToAuthor.size() <= 100
+        && data.replyToExcerpt is string && data.replyToExcerpt.size() <= 160
+        && data.reactions is map && data.reactions.size() <= 20
+        && data.pinned is bool
+        && data.edited is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isDirectChatParticipant(chatId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/directChats/$(chatId))
+        && (
+          get(/databases/$(database)/documents/directChats/$(chatId)).data.uidA == request.auth.uid
+          || get(/databases/$(database)/documents/directChats/$(chatId)).data.uidB == request.auth.uid
+        );
+    }
+
     // --- Collection Rules ---
+
+    // 0. Unique Username Registry & PII-free Search Directory
+    match /usernames/{usernameLower} {
+      allow get: if isValidUsernameId(usernameLower);
+      allow list: if isSignedIn()
+        && request.query.limit != null
+        && request.query.limit <= 10
+        && resource.data.uid is string
+        && resource.data.usernameLower is string;
+      allow create: if isSignedIn() && isValidUsernameId(usernameLower)
+        && isValidUsernameRecord(incoming(), usernameLower)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
 
     // 1. User Public Profiles (PII-free)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if false;
-      allow create: if isVerified() && isValidId(userId) && isOwner(userId)
+      allow create: if isSignedIn() && isValidId(userId) && isOwner(userId)
         && isValidUserPublic(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(userId) && isOwner(userId)
+      allow update: if isSignedIn() && isValidId(userId) && isOwner(userId)
         && isValidUserPublic(incoming(), userId)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'username', 'usernameLower', 'headline', 'bio', 'location', 'website', 'updatedAt'])
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if false;
@@ -257,81 +471,160 @@ service cloud.firestore {
       match /private/{docId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && isOwner(userId);
         allow list: if false;
-        allow create: if isVerified() && isValidId(userId) && docId == 'profile' && isOwner(userId)
+        allow create: if isSignedIn() && isValidId(userId) && docId == 'profile' && isOwner(userId)
           && isValidUserPrivate(incoming(), userId)
           && incoming().updatedAt == request.time;
-        allow update: if isVerified() && isValidId(userId) && docId == 'profile' && isOwner(userId)
+        allow update: if isSignedIn() && isValidId(userId) && docId == 'profile' && isOwner(userId)
           && isValidUserPrivate(incoming(), userId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'theme', 'seededDefaultSpace', 'updatedAt'])
           && incoming().updatedAt == request.time;
         allow delete: if false;
       }
 
+      // 2b. User Friends (Mutually Approved Before Direct Space Sharing)
+      match /friends/{friendUid} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(friendUid)
+          && (isOwner(userId) || friendUid == request.auth.uid);
+        allow list: if isSignedIn() && isOwner(userId);
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(friendUid)
+          && friendUid != userId
+          && isValidFriendRecord(incoming(), friendUid)
+          && incoming().addedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(friendUid))
+          && (
+            (
+              isOwner(userId)
+              && exists(/databases/$(database)/documents/friendRequests/$(friendUid + '__' + userId))
+              && getAfter(/databases/$(database)/documents/friendRequests/$(friendUid + '__' + userId)).data.status == 'accepted'
+            )
+            || (
+              friendUid == request.auth.uid
+              && exists(/databases/$(database)/documents/friendRequests/$(userId + '__' + request.auth.uid))
+              && get(/databases/$(database)/documents/friendRequests/$(userId + '__' + request.auth.uid)).data.toUid == request.auth.uid
+              && getAfter(/databases/$(database)/documents/friendRequests/$(userId + '__' + request.auth.uid)).data.status == 'accepted'
+            )
+          );
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(friendUid)
+          && (isOwner(userId) || friendUid == request.auth.uid);
+      }
+
       // 3. User Space Memberships Index
       match /memberships/{spaceId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(spaceId) && isOwner(userId);
         allow list: if isSignedIn() && isOwner(userId);
-        allow create: if isVerified() && isValidId(userId) && isValidId(spaceId) && isOwner(userId)
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(spaceId)
           && isValidUserMembership(incoming(), spaceId)
           && incoming().joinedAt == request.time
           && existsAfter(/databases/$(database)/documents/spaces/$(spaceId)/members/$(userId))
-          && getAfter(/databases/$(database)/documents/spaces/$(spaceId)/members/$(userId)).data.role == incoming().role;
-        allow update: if isVerified() && isValidId(userId) && isValidId(spaceId) && isOwner(userId)
+          && getAfter(/databases/$(database)/documents/spaces/$(spaceId)/members/$(userId)).data.role == incoming().role
+          && (
+            isOwner(userId)
+            ||
+            (
+              isSpaceOwner(spaceId)
+              && (incoming().role == 'editor' || incoming().role == 'viewer')
+              && isFriendOfCaller(userId)
+              && (
+                get(/databases/$(database)/documents/spaces/$(spaceId)).data.visibility == 'shared'
+                || get(/databases/$(database)/documents/spaces/$(spaceId)).data.visibility == 'public'
+              )
+            )
+          );
+        allow update: if isSignedIn() && isValidId(userId) && isValidId(spaceId) && isOwner(userId)
           && isValidUserMembership(incoming(), spaceId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['spaceName', 'visibility', 'role'])
           && incoming().spaceId == existing().spaceId
           && incoming().joinedAt == existing().joinedAt
           && exists(/databases/$(database)/documents/spaces/$(spaceId)/members/$(userId))
           && get(/databases/$(database)/documents/spaces/$(spaceId)/members/$(userId)).data.role == incoming().role;
-        allow delete: if isVerified() && isValidId(userId) && isValidId(spaceId) && isOwner(userId);
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(spaceId) && isOwner(userId);
       }
+    }
+
+    // 3b. Friend Approval Requests
+    match /friendRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(requestId)
+        && isValidFriendRequest(incoming(), requestId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && requestId == (incoming().fromUid + '__' + incoming().toUid)
+        && exists(/databases/$(database)/documents/users/$(incoming().toUid));
+      allow update: if isSignedIn() && isValidId(requestId)
+        && isValidFriendRequest(incoming(), requestId)
+        && existing().toUid == request.auth.uid
+        && existing().status == 'pending'
+        && (incoming().status == 'accepted' || incoming().status == 'declined')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().status == 'declined'
+          || (
+            existsAfter(/databases/$(database)/documents/users/$(existing().toUid)/friends/$(existing().fromUid))
+            && existsAfter(/databases/$(database)/documents/users/$(existing().fromUid)/friends/$(existing().toUid))
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(requestId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
     }
 
     // 4. Space Invites
     match /spaceInvites/{inviteCode} {
       allow get: if isSignedIn() && isValidInviteId(inviteCode);
       allow list: if isSignedIn() && resource.data.createdBy == request.auth.uid;
-      allow create: if isVerified() && isValidInviteId(inviteCode)
+      allow create: if isSignedIn() && isValidInviteId(inviteCode)
         && isValidInvite(incoming(), inviteCode)
         && incoming().createdAt == request.time
         && isSpaceOwner(incoming().spaceId)
-        && get(/databases/$(database)/documents/spaces/$(incoming().spaceId)).data.visibility == 'shared';
-      allow update: if isVerified() && isValidInviteId(inviteCode)
+        && (
+          get(/databases/$(database)/documents/spaces/$(incoming().spaceId)).data.visibility == 'shared'
+          || get(/databases/$(database)/documents/spaces/$(incoming().spaceId)).data.visibility == 'public'
+        );
+      allow update: if isSignedIn() && isValidInviteId(inviteCode)
         && isValidInvite(incoming(), inviteCode)
         && existing().createdBy == request.auth.uid
         && incoming().diff(existing()).affectedKeys().hasOnly(['active'])
         && incoming().createdAt == existing().createdAt;
-      allow delete: if isVerified() && isValidInviteId(inviteCode)
+      allow delete: if isSignedIn() && isValidInviteId(inviteCode)
         && existing().createdBy == request.auth.uid;
     }
 
     // 5. Spaces & Nested Resources
     match /spaces/{spaceId} {
-      allow get: if isSignedIn() && isValidId(spaceId) && isSpaceMember(spaceId);
-      allow list: if false;
-      allow create: if isVerified() && isValidId(spaceId)
+      allow get: if isSignedIn() && isValidId(spaceId) && (isSpaceMember(spaceId) || existing().visibility == 'public');
+      allow list: if isSignedIn()
+        && resource.data.visibility == 'public'
+        && resource.data.ownerId is string;
+      allow create: if isSignedIn() && isValidId(spaceId)
         && isValidSpace(incoming(), spaceId)
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/spaces/$(spaceId)/members/$(request.auth.uid))
         && getAfter(/databases/$(database)/documents/spaces/$(spaceId)/members/$(request.auth.uid)).data.role == 'owner';
-      allow update: if isVerified() && isValidId(spaceId)
+      allow update: if isSignedIn() && isValidId(spaceId)
         && isValidSpace(incoming(), spaceId)
         && isSpaceOwner(spaceId)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'visibility', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'visibility', 'sharedWithUids', 'updatedAt'])
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
         && incoming().ownerName == existing().ownerName
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isVerified() && isValidId(spaceId) && isSpaceOwner(spaceId);
+      allow delete: if isSignedIn() && isValidId(spaceId) && isSpaceOwner(spaceId);
 
       // 5a. Space Members
       match /members/{memberId} {
-        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(memberId) && isSpaceMember(spaceId);
-        allow list: if isSignedIn() && isSpaceMember(spaceId);
-        allow create: if isVerified() && isValidId(spaceId) && isValidId(memberId)
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(memberId) && (isSpaceMember(spaceId) || isPublicSpace(spaceId));
+        allow list: if isSignedIn() && (isSpaceMember(spaceId) || isPublicSpace(spaceId));
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(memberId)
           && isValidSpaceMember(incoming(), memberId)
           && incoming().joinedAt == request.time
           && (
@@ -344,6 +637,20 @@ service cloud.firestore {
               && getAfter(/databases/$(database)/documents/spaces/$(spaceId)).data.ownerId == request.auth.uid
             )
             ||
+            // Friend-only sharing directly by the Space owner
+            (
+              isSpaceOwner(spaceId)
+              && memberId != request.auth.uid
+              && incoming().inviteCode == 'friend_share'
+              && (incoming().role == 'editor' || incoming().role == 'viewer')
+              && isFriendOfCaller(memberId)
+              && (
+                get(/databases/$(database)/documents/spaces/$(spaceId)).data.visibility == 'shared'
+                || get(/databases/$(database)/documents/spaces/$(spaceId)).data.visibility == 'public'
+              )
+              && existsAfter(/databases/$(database)/documents/users/$(memberId)/memberships/$(spaceId))
+            )
+            ||
             // Joining a shared space with a valid active invite
             (
               memberId == request.auth.uid
@@ -354,11 +661,11 @@ service cloud.firestore {
               && get(/databases/$(database)/documents/spaceInvites/$(incoming().inviteCode)).data.role == incoming().role
               && (
                 get(/databases/$(database)/documents/spaceInvites/$(incoming().inviteCode)).data.invitedEmail == ''
-                || get(/databases/$(database)/documents/spaceInvites/$(incoming().inviteCode)).data.invitedEmail == request.auth.token.email
+                || (isVerified() && get(/databases/$(database)/documents/spaceInvites/$(incoming().inviteCode)).data.invitedEmail == request.auth.token.email)
               )
             )
           );
-        allow update: if isVerified() && isValidId(spaceId) && isValidId(memberId)
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(memberId)
           && isValidSpaceMember(incoming(), memberId)
           && isSpaceOwner(spaceId)
           && memberId != request.auth.uid
@@ -366,36 +673,50 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['role'])
           && incoming().uid == existing().uid
           && incoming().joinedAt == existing().joinedAt;
-        allow delete: if isVerified() && isValidId(spaceId) && isValidId(memberId)
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(memberId)
           && existing().role != 'owner'
           && (isSpaceOwner(spaceId) || memberId == request.auth.uid);
       }
 
-      // 5b. Collections (Categories / Occasions)
+      // 5b. Collections (Folders / Pages / Occasions)
       match /collections/{collectionId} {
-        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(collectionId) && isSpaceMember(spaceId);
-        allow list: if isSignedIn() && isSpaceMember(spaceId);
-        allow create: if isVerified() && isValidId(spaceId) && isValidId(collectionId)
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(collectionId)
+          && (
+            isSpaceMember(spaceId)
+            || (
+              isPublicSpace(spaceId)
+              && (!('visibility' in existing()) || existing().visibility != 'private')
+            )
+          );
+        allow list: if isSignedIn() && (isSpaceMember(spaceId) || isPublicSpace(spaceId));
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(collectionId)
           && isValidCollection(incoming(), spaceId, collectionId)
           && incoming().createdBy == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isSpaceEditor(spaceId);
-        allow update: if isVerified() && isValidId(spaceId) && isValidId(collectionId)
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(collectionId)
           && isValidCollection(incoming(), spaceId, collectionId)
           && isSpaceEditor(spaceId)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'occasion', 'description', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'occasion', 'description', 'visibility', 'parentId', 'kind', 'sharedWithUids', 'updatedAt'])
           && incoming().createdBy == existing().createdBy
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
-        allow delete: if isVerified() && isValidId(spaceId) && isValidId(collectionId) && isSpaceOwner(spaceId);
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(collectionId) && isSpaceOwner(spaceId);
       }
 
       // 5c. Loop Nodes (Loops, Alternatives, Variants, Subtopics)
       match /nodes/{nodeId} {
-        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId) && isSpaceMember(spaceId);
-        allow list: if isSignedIn() && isSpaceMember(spaceId);
-        allow create: if isVerified() && isValidId(spaceId) && isValidId(nodeId)
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId)
+          && (
+            isSpaceMember(spaceId)
+            || (
+              isPublicSpace(spaceId)
+              && (!('visibility' in existing()) || existing().visibility != 'private')
+            )
+          );
+        allow list: if isSignedIn() && (isSpaceMember(spaceId) || isPublicSpace(spaceId));
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId)
           && isValidLoopNode(incoming(), spaceId, nodeId)
           && incoming().sharerId == request.auth.uid
           && incoming().messageCount == 0
@@ -413,7 +734,7 @@ service cloud.firestore {
               )
             )
           );
-        allow update: if isVerified() && isValidId(spaceId) && isValidId(nodeId)
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId)
           && isValidLoopNode(incoming(), spaceId, nodeId)
           && isSpaceEditor(spaceId)
           && incoming().id == existing().id
@@ -430,30 +751,31 @@ service cloud.firestore {
             existing().decisionStatus != 'finalized' || isSpaceOwner(spaceId)
           )
           && (
-            // Action: Edit card metadata & specs
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'url', 'source', 'imageUrl', 'price', 'currency', 'notes', 'specs', 'collectionId', 'reminderAt', 'needsResponseFrom', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'url', 'source', 'imageUrl', 'price', 'currency', 'notes', 'specs', 'collectionId', 'reminderAt', 'needsResponseFrom', 'visibility', 'sharedWithUids', 'mediaItems', 'updatedAt'])
             ||
-            // Action: Update decision state (and optionally append decision_event message count)
+            incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'sharedWithUids', 'updatedAt'])
+            ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['mediaItems', 'updatedAt'])
+            ||
             (
               incoming().diff(existing()).affectedKeys().hasOnly(['decisionStatus', 'decisionReason', 'decidedBy', 'decidedByName', 'decidedAt', 'messageCount', 'updatedAt'])
               && incoming().decidedBy == request.auth.uid
               && incoming().messageCount >= existing().messageCount
             )
             ||
-            // Action: Counter sync during atomic message creation or request resolution
             (
               incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'pendingRequestCount', 'needsResponseFrom', 'updatedAt'])
               && incoming().messageCount >= existing().messageCount
             )
           );
-        allow delete: if isVerified() && isValidId(spaceId) && isValidId(nodeId)
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId)
           && (isSpaceOwner(spaceId) || (isSpaceEditor(spaceId) && existing().sharerId == request.auth.uid && existing().messageCount == 0));
 
         // 5d. Branch Messages (Isolated Discussion per Node, Never Deletable)
         match /messages/{messageId} {
           allow get: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId) && isValidId(messageId) && isSpaceMember(spaceId);
           allow list: if isSignedIn() && isSpaceMember(spaceId);
-          allow create: if isVerified() && isValidId(spaceId) && isValidId(nodeId) && isValidId(messageId)
+          allow create: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId) && isValidId(messageId)
             && isValidBranchMessage(incoming(), spaceId, nodeId, messageId)
             && incoming().authorId == request.auth.uid
             && incoming().createdAt == request.time
@@ -464,7 +786,7 @@ service cloud.firestore {
               || existsAfter(/databases/$(database)/documents/spaces/$(spaceId)/nodes/$(nodeId))
             )
             && getAfter(/databases/$(database)/documents/spaces/$(spaceId)/nodes/$(nodeId)).data.updatedAt == request.time;
-          allow update: if isVerified() && isValidId(spaceId) && isValidId(nodeId) && isValidId(messageId)
+          allow update: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId) && isValidId(messageId)
             && isValidBranchMessage(incoming(), spaceId, nodeId, messageId)
             && isSpaceEditor(spaceId)
             && incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'updatedAt'])
@@ -477,7 +799,7 @@ service cloud.firestore {
         match /decisions/{decisionId} {
           allow get: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId) && isValidId(decisionId) && isSpaceMember(spaceId);
           allow list: if isSignedIn() && isSpaceMember(spaceId);
-          allow create: if isVerified() && isValidId(spaceId) && isValidId(nodeId) && isValidId(decisionId)
+          allow create: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId) && isValidId(decisionId)
             && isValidDecisionEvent(incoming(), spaceId, nodeId, decisionId)
             && incoming().actorId == request.auth.uid
             && incoming().createdAt == request.time
@@ -489,6 +811,103 @@ service cloud.firestore {
           allow update: if false;
           allow delete: if false;
         }
+      }
+
+      // 5f. Space Chat Channels & Real-Time Messages
+      match /channels/{channelId} {
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(channelId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isSpaceMember(spaceId);
+        allow create: if isSignedIn() && isValidId(spaceId) && isValidId(channelId)
+          && isValidChatChannel(incoming(), spaceId, channelId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isSpaceEditor(spaceId);
+        allow update: if isSignedIn() && isValidId(spaceId) && isValidId(channelId)
+          && isValidChatChannel(incoming(), spaceId, channelId)
+          && isSpaceMember(spaceId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isSpaceEditor(spaceId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt']))
+            || incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageAuthor', 'lastMessageAt', 'updatedAt'])
+          );
+        allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(channelId) && isSpaceOwner(spaceId) && existing().isDefault == false;
+
+        match /messages/{messageId} {
+          allow get: if isSignedIn() && isValidId(spaceId) && isValidId(channelId) && isValidId(messageId) && isSpaceMember(spaceId);
+          allow list: if isSignedIn() && isSpaceMember(spaceId);
+          allow create: if isSignedIn() && isValidId(spaceId) && isValidId(channelId) && isValidId(messageId)
+            && isValidChatMessage(incoming(), spaceId, channelId, messageId)
+            && incoming().authorId == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isSpaceMember(spaceId)
+            && exists(/databases/$(database)/documents/spaces/$(spaceId)/channels/$(channelId));
+          allow update: if isSignedIn() && isValidId(spaceId) && isValidId(channelId) && isValidId(messageId)
+            && isValidChatMessage(incoming(), spaceId, channelId, messageId)
+            && isSpaceMember(spaceId)
+            && incoming().authorId == existing().authorId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'codeLanguage', 'edited', 'updatedAt']))
+              || incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+              || (isSpaceEditor(spaceId) && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt']))
+            );
+          allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(channelId) && isValidId(messageId)
+            && (existing().authorId == request.auth.uid || isSpaceOwner(spaceId));
+        }
+      }
+    }
+
+    // 6. Direct 1-on-1 Chats (Participant-isolated via deterministic uidA__uidB)
+    match /directChats/{chatId} {
+      allow get: if isSignedIn() && isValidId(chatId)
+        && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.uidA == request.auth.uid || resource.data.uidB == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(chatId)
+        && isValidDirectChat(incoming(), chatId)
+        && (incoming().uidA == request.auth.uid || incoming().uidB == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().uidA))
+        && exists(/databases/$(database)/documents/users/$(incoming().uidB));
+      allow update: if isSignedIn() && isValidId(chatId)
+        && isValidDirectChat(incoming(), chatId)
+        && (existing().uidA == request.auth.uid || existing().uidB == request.auth.uid)
+        && incoming().uidA == existing().uidA
+        && incoming().uidB == existing().uidB
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageAuthor', 'lastMessageAt', 'updatedAt']);
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && isDirectChatParticipant(chatId);
+        allow list: if isSignedIn() && isDirectChatParticipant(chatId);
+        allow create: if isSignedIn() && isValidId(chatId) && isValidId(messageId)
+          && isValidDirectChatMessage(incoming(), chatId, messageId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isDirectChatParticipant(chatId);
+        allow update: if isSignedIn() && isValidId(chatId) && isValidId(messageId)
+          && isValidDirectChatMessage(incoming(), chatId, messageId)
+          && isDirectChatParticipant(chatId)
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'codeLanguage', 'edited', 'updatedAt']))
+            || incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+          );
+        allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId)
+          && isDirectChatParticipant(chatId)
+          && existing().authorId == request.auth.uid;
       }
     }
   }

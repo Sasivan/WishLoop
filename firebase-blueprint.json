@@ -6,12 +6,68 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "photoUrl": { "type": "string", "maxLength": 500 },
+        "headline": { "type": "string", "maxLength": 100 },
+        "bio": { "type": "string", "maxLength": 300 },
+        "location": { "type": "string", "maxLength": 80 },
+        "website": { "type": "string", "maxLength": 240 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "photoUrl", "createdAt", "updatedAt"]
+    },
+    "UsernameRecord": {
+      "title": "UsernameRecord",
+      "description": "Unique lowercase username reservation and PII-free member search directory.",
+      "type": "object",
+      "properties": {
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["usernameLower", "username", "uid", "displayName", "photoUrl", "createdAt"]
+    },
+    "FriendRecord": {
+      "title": "FriendRecord",
+      "description": "Added friend permitted to receive direct Space shares.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "photoUrl", "addedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Peer-to-peer friend connection request requiring recipient acceptance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUsername": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "fromDisplayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "fromPhotoUrl": { "type": "string", "maxLength": 500 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUsername": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "toDisplayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "toPhotoUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "fromUid", "fromUsername", "fromDisplayName", "fromPhotoUrl",
+        "toUid", "toUsername", "toDisplayName", "toPhotoUrl", "status", "createdAt", "updatedAt"
+      ]
     },
     "UserPrivate": {
       "title": "UserPrivate",
@@ -33,7 +89,7 @@
       "properties": {
         "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "spaceName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "visibility": { "type": "string", "enum": ["private", "shared"] },
+        "visibility": { "type": "string", "enum": ["private", "shared", "public"] },
         "role": { "type": "string", "enum": ["owner", "editor", "viewer"] },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
@@ -41,13 +97,18 @@
     },
     "Space": {
       "title": "Space",
-      "description": "Private or shared collaborative decision space.",
+      "description": "Private, shared, or public showcase collaborative decision space.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "description": { "type": "string", "maxLength": 400 },
-        "visibility": { "type": "string", "enum": ["private", "shared"] },
+        "visibility": { "type": "string", "enum": ["private", "shared", "public"] },
+        "sharedWithUids": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "maxItems": 50
+        },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -96,6 +157,10 @@
         "title": { "type": "string", "minLength": 1, "maxLength": 100 },
         "occasion": { "type": "string", "maxLength": 80 },
         "description": { "type": "string", "maxLength": 300 },
+        "visibility": { "type": "string", "enum": ["private", "shared", "public"] },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["folder", "page"] },
+        "sharedWithUids": { "type": "array", "description": "Up to 50 selected user UIDs when visibility is shared." },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -133,6 +198,9 @@
         "pendingRequestCount": { "type": "integer" },
         "needsResponseFrom": { "type": "string", "maxLength": 128 },
         "reminderAt": { "type": "string", "maxLength": 40 },
+        "visibility": { "type": "string", "enum": ["private", "shared", "public"] },
+        "sharedWithUids": { "type": "array", "description": "Up to 50 selected user UIDs when visibility is shared." },
+        "mediaItems": { "type": "array", "description": "Up to 20 uploaded media attachments (image, video, audio, pdf, txt) served from /api/media." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -192,12 +260,130 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "spaceId", "nodeId", "rootLoopId", "fromStatus", "toStatus", "reason", "actorId", "actorName", "createdAt"]
+    },
+    "ChatChannel": {
+      "title": "ChatChannel",
+      "description": "Topic channel inside a collaborative Space.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 240 },
+        "isDefault": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastMessageText": { "type": "string", "maxLength": 200 },
+        "lastMessageAuthor": { "type": "string", "maxLength": 100 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "spaceId", "name", "description", "isDefault", "createdBy", "lastMessageText", "lastMessageAuthor", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time message in a Space chat channel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorPhoto": { "type": "string", "maxLength": 500 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "messageKind": { "type": "string", "enum": ["text", "code", "item", "image"] },
+        "codeLanguage": { "type": "string", "maxLength": 24 },
+        "attachmentTitle": { "type": "string", "maxLength": 160 },
+        "attachmentUrl": { "type": "string", "maxLength": 1000 },
+        "attachmentRefId": { "type": "string", "maxLength": 128 },
+        "attachmentRefKind": { "type": "string", "enum": ["", "node", "collection"] },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToAuthor": { "type": "string", "maxLength": 100 },
+        "replyToExcerpt": { "type": "string", "maxLength": 160 },
+        "reactions": { "type": "object" },
+        "pinned": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "spaceId", "channelId", "authorId", "authorName", "authorPhoto",
+        "body", "messageKind", "codeLanguage", "attachmentTitle", "attachmentUrl",
+        "attachmentRefId", "attachmentRefKind", "replyToId", "replyToAuthor",
+        "replyToExcerpt", "reactions", "pinned", "edited", "createdAt", "updatedAt"
+      ]
+    },
+    "DirectChat": {
+      "title": "DirectChat",
+      "description": "One-to-one direct message thread keyed by sorted uidA__uidB.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uidA": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uidB": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameA": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "nameB": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoA": { "type": "string", "maxLength": 500 },
+        "photoB": { "type": "string", "maxLength": 500 },
+        "lastMessageText": { "type": "string", "maxLength": 200 },
+        "lastMessageAuthor": { "type": "string", "maxLength": 100 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uidA", "uidB", "nameA", "nameB", "photoA", "photoB", "lastMessageText", "lastMessageAuthor", "createdAt", "updatedAt"]
+    },
+    "DirectChatMessage": {
+      "title": "DirectChatMessage",
+      "description": "Real-time message inside a 1-on-1 direct message thread.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chatId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorPhoto": { "type": "string", "maxLength": 500 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "messageKind": { "type": "string", "enum": ["text", "code", "item", "image"] },
+        "codeLanguage": { "type": "string", "maxLength": 24 },
+        "attachmentTitle": { "type": "string", "maxLength": 160 },
+        "attachmentUrl": { "type": "string", "maxLength": 1000 },
+        "attachmentRefId": { "type": "string", "maxLength": 128 },
+        "attachmentRefKind": { "type": "string", "enum": ["", "node", "collection"] },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToAuthor": { "type": "string", "maxLength": 100 },
+        "replyToExcerpt": { "type": "string", "maxLength": 160 },
+        "reactions": { "type": "object" },
+        "pinned": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "chatId", "authorId", "authorName", "authorPhoto",
+        "body", "messageKind", "codeLanguage", "attachmentTitle", "attachmentUrl",
+        "attachmentRefId", "attachmentRefKind", "replyToId", "replyToAuthor",
+        "replyToExcerpt", "reactions", "pinned", "edited", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserPublic" },
       "description": "Public collaborator display profiles without PII."
+    },
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameRecord" },
+      "description": "Unique lowercase username registry and search directory."
+    },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendRecord" },
+      "description": "User's approved friends list for friend-only space sharing."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Peer friend approval requests keyed by fromUid__toUid."
     },
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivate" },
@@ -234,6 +420,22 @@
     "/spaces/{spaceId}/nodes/{nodeId}/decisions/{decisionId}": {
       "schema": { "$ref": "#/entities/DecisionEvent" },
       "description": "Immutable decision audit trail per node."
+    },
+    "/spaces/{spaceId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/ChatChannel" },
+      "description": "Space messaging channels."
+    },
+    "/spaces/{spaceId}/channels/{channelId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a Space chat channel."
+    },
+    "/directChats/{chatId}": {
+      "schema": { "$ref": "#/entities/DirectChat" },
+      "description": "One-to-one direct message threads between collaborators."
+    },
+    "/directChats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectChatMessage" },
+      "description": "Messages inside a one-to-one direct chat thread."
     }
   }
 }

@@ -1,38 +1,53 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
 import {
   CheckCircle2,
   ChevronRight,
   Clock,
-  DollarSign,
+  Download,
   ExternalLink,
+  FileText,
   GitBranch,
   HelpCircle,
   History,
+  IndianRupee,
   Layers,
+  Loader2,
   Lock,
   MessageSquare,
+  Music2,
+  Paperclip,
   Pencil,
   Reply,
   Send,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { uploadMediaFile } from '../services/wishloopService';
 import type {
   BranchMessage,
+  CollectionItem,
   DecisionEvent,
   DecisionStatus,
   LoopNode,
   MemberRole,
   MessageType,
   NodeType,
+  SiteMediaItem,
+  Space,
   SpaceMember,
+  SpaceVisibility,
 } from '../types/wishloop';
-import { formatPriceDisplay, formatTimestamp, sanitizeExternalHref } from '../utils/urlSafety';
+import { formatPriceDisplay, formatTimestamp, isSafeMediaUrl, sanitizeExternalHref, slugId } from '../utils/urlSafety';
+import { resolveNodeVisibility, type VisibilityOptions } from '../utils/visibility';
 import { SmartImage } from './SmartImage';
 import { DecisionStatusLabel, NodeTypeLabel } from './StatusIndicator';
+import type { ProfileTarget } from './UserProfilePanel';
+import { VisibilityControl, type ShareablePerson } from './VisibilityControl';
 import { CustomSelect, type SelectOption } from './ui/CustomSelect';
 
 interface DiscussionPaneProps {
@@ -42,6 +57,9 @@ interface DiscussionPaneProps {
   messages: BranchMessage[];
   decisions: DecisionEvent[];
   members: SpaceMember[];
+  shareablePeople?: ShareablePerson[];
+  space?: Space | null;
+  collections?: CollectionItem[];
   currentUserId: string;
   userRole: MemberRole;
   onSelectNode: (nodeId: string) => void;
@@ -59,9 +77,24 @@ interface DiscussionPaneProps {
     }
   ) => Promise<void>;
   onResolveRequest: (node: LoopNode, messageId: string) => Promise<void>;
+  onChangeNodeVisibility?: (
+    nodeId: string,
+    visibility: SpaceVisibility,
+    sharedWithUids: string[],
+    options?: VisibilityOptions
+  ) => Promise<void> | void;
+  onUpdateNodeMedia?: (nodeId: string, mediaItems: SiteMediaItem[]) => Promise<void> | void;
+  onOpenProfile?: (target: ProfileTarget) => void;
+  onOpenShareTree?: (spaceId: string, nodeId: string) => void;
 }
 
-type LowerTab = 'discussion' | 'branches' | 'decisions';
+type LowerTab = 'discussion' | 'media' | 'branches' | 'decisions';
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 const DECISION_OPTIONS: SelectOption<DecisionStatus>[] = [
   { value: 'exploring', label: 'Exploring', dotClass: 'bg-sky-500' },
@@ -79,6 +112,9 @@ export function DiscussionPane({
   messages,
   decisions,
   members,
+  shareablePeople,
+  space,
+  collections = [],
   currentUserId,
   userRole,
   onSelectNode,
@@ -87,6 +123,10 @@ export function DiscussionPane({
   onDecisionChange,
   onPostMessage,
   onResolveRequest,
+  onChangeNodeVisibility,
+  onUpdateNodeMedia,
+  onOpenProfile,
+  onOpenShareTree,
 }: DiscussionPaneProps) {
   const [body, setBody] = useState('');
   const [messageType, setMessageType] = useState<'comment' | 'request'>('comment');
@@ -98,15 +138,65 @@ export function DiscussionPane({
   const [decisionReason, setDecisionReason] = useState('');
   const [savingDecision, setSavingDecision] = useState(false);
   const [lowerTab, setLowerTab] = useState<LowerTab>('discussion');
+  const [uploadingSiteMedia, setUploadingSiteMedia] = useState(false);
+  const [mediaError, setMediaError] = useState('');
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mediaInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setPendingDecision(null);
     setDecisionReason('');
     setReplyTo(null);
     setLowerTab('discussion');
+    setMediaError('');
   }, [node.id]);
+
+  const mediaItems = useMemo(
+    () => (Array.isArray(node.mediaItems) ? node.mediaItems.filter((m) => isSafeMediaUrl(m.url)) : []),
+    [node.mediaItems]
+  );
+
+  const handleUploadSiteMedia = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !onUpdateNodeMedia) return;
+    if (mediaItems.length >= 20) {
+      setMediaError('Maximum 20 media attachments per site.');
+      return;
+    }
+    setMediaError('');
+    setUploadingSiteMedia(true);
+    try {
+      const uploaded = await uploadMediaFile(file);
+      const nextItem: SiteMediaItem = {
+        id: slugId('med'),
+        name: file.name.slice(0, 160) || 'Attachment',
+        url: uploaded.url,
+        mimeType: uploaded.mimeType,
+        kind: uploaded.mediaKind,
+        size: uploaded.size,
+      };
+      await onUpdateNodeMedia(node.id, [...mediaItems, nextItem]);
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : 'Could not upload file.');
+    } finally {
+      setUploadingSiteMedia(false);
+      if (mediaInputRef.current) mediaInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveSiteMedia = async (itemId: string) => {
+    if (!onUpdateNodeMedia) return;
+    setMediaError('');
+    try {
+      await onUpdateNodeMedia(
+        node.id,
+        mediaItems.filter((m) => m.id !== itemId)
+      );
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : 'Could not remove attachment.');
+    }
+  };
 
   // Auto-size textarea smoothly
   useEffect(() => {
@@ -121,6 +211,49 @@ export function DiscussionPane({
   const safeHref = sanitizeExternalHref(node.url);
   const formattedPrice = formatPriceDisplay(node.price, node.currency);
   const specEntries = Object.entries(node.specs || {});
+
+  const resolvedNodeVis = useMemo(
+    () =>
+      resolveNodeVisibility(
+        space?.visibility || 'shared',
+        collections,
+        node,
+        space?.name || 'Space',
+        space?.sharedWithUids
+      ),
+    [space?.visibility, space?.name, space?.sharedWithUids, collections, node]
+  );
+
+  const effectiveVisibility: SpaceVisibility = resolvedNodeVis.visibility;
+  const effectiveSharedUids = resolvedNodeVis.sharedWithUids;
+
+  const resolvedShareablePeople = useMemo<ShareablePerson[]>(() => {
+    if (shareablePeople && shareablePeople.length > 0) return shareablePeople;
+    return members
+      .filter((m) => m.uid !== currentUserId)
+      .map((m) => ({
+        uid: m.uid,
+        displayName: m.displayName,
+        username: m.username,
+        photoUrl: m.photoUrl,
+        role: m.role,
+      }));
+  }, [shareablePeople, members, currentUserId]);
+
+  const openMemberProfile = (uid: string, name: string) => {
+    if (!onOpenProfile || !uid) return;
+    const mem = members.find((m) => m.uid === uid);
+    onOpenProfile({ uid, displayName: name || mem?.displayName || 'Member', photoUrl: mem?.photoUrl });
+  };
+
+  const handleCopyNodeLink = async () => {
+    const shareUrl = `${window.location.origin}/?space=${encodeURIComponent(node.spaceId)}&node=${encodeURIComponent(node.id)}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   const insertSnippet = (prefix: string) => {
     setBody((prev) => {
@@ -179,40 +312,70 @@ export function DiscussionPane({
 
   return (
     <div className="flex flex-col h-full bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl overflow-hidden">
-      {/* Top Breadcrumb + Edit */}
-      <div className="px-4 sm:px-5 py-2.5 border-b border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-[#050505] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      {/* Top Breadcrumb (no-wrap horizontal scroll) + Folder-style VisibilityControl + Collaborators + Edit */}
+      <div className="px-4 sm:px-5 py-2.5 border-b border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-[#050505] flex items-center justify-between gap-2.5 flex-nowrap shrink-0">
         <nav
           aria-label="Branch path"
-          className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 flex-wrap min-w-0"
+          className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 flex-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden whitespace-nowrap"
         >
           {ancestors.map((anc) => (
-            <div key={anc.id} className="flex items-center gap-1.5 min-w-0">
+            <div key={anc.id} className="inline-flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => onSelectNode(anc.id)}
-                className="hover:text-zinc-900 dark:hover:text-white hover:underline truncate max-w-[140px] cursor-pointer"
+                className="hover:text-zinc-900 dark:hover:text-white hover:underline truncate max-w-[130px] cursor-pointer"
               >
                 {anc.title}
               </button>
               <ChevronRight className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
             </div>
           ))}
-          <span className="font-medium text-zinc-900 dark:text-white truncate max-w-[200px]">
+          <span className="font-medium text-zinc-900 dark:text-white truncate max-w-[200px] shrink-0">
             {node.title}
           </span>
         </nav>
 
-        {canEdit && !isLocked && (
-          <button
-            type="button"
-            onClick={() => onEditNode(node)}
-            aria-label="Edit card details"
-            title="Edit details"
-            className="w-8 h-8 rounded-lg border border-zinc-200 dark:border-white/15 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-          </button>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <VisibilityControl
+            visibility={effectiveVisibility}
+            sharedWithUids={effectiveSharedUids}
+            ownerUid={space?.ownerId}
+            people={resolvedShareablePeople}
+            canEdit={Boolean(onChangeNodeVisibility) && canEdit && !isLocked}
+            lockedByParent={resolvedNodeVis.lockedByParent}
+            lockedByLabel={resolvedNodeVis.lockedByLabel}
+            constrainedByLabel={resolvedNodeVis.constrainedByLabel}
+            constrainedByVisibility={resolvedNodeVis.constrainedByVisibility}
+            ancestorCount={resolvedNodeVis.ancestorCollectionIds.length + 1}
+            inheritedFromParent={resolvedNodeVis.inheritedFromParent}
+            size="sm"
+            align="right"
+            label={node.title}
+            targetKind="site"
+            targetUrl={node.url}
+            onCopyLink={() => void handleCopyNodeLink()}
+            onOpenShareTree={
+              onOpenShareTree ? () => onOpenShareTree(node.spaceId, node.id) : undefined
+            }
+            onChange={(vis, uids, opts) => {
+              if (onChangeNodeVisibility) {
+                return onChangeNodeVisibility(node.id, vis, uids, opts);
+              }
+            }}
+          />
+
+          {canEdit && !isLocked && (
+            <button
+              type="button"
+              onClick={() => onEditNode(node)}
+              aria-label="Edit card details"
+              title="Edit details"
+              className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/15 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Scrollable Smart Card + 3-Tab Lower Section */}
@@ -254,7 +417,17 @@ export function DiscussionPane({
               <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
                 <span>{node.source || 'Direct'}</span>
                 <span aria-hidden="true">·</span>
-                <span>{node.sharerName}</span>
+                {onOpenProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => openMemberProfile(node.sharerId, node.sharerName)}
+                    className="hover:text-[#E11D58] dark:hover:text-[#FF4081] hover:underline font-medium cursor-pointer"
+                  >
+                    {node.sharerName}
+                  </button>
+                ) : (
+                  <span>{node.sharerName}</span>
+                )}
                 {node.reminderAt && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -288,7 +461,19 @@ export function DiscussionPane({
 
               {node.decisionReason && (
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 pt-0.5">
-                  Decision note ({node.decidedByName}): {node.decisionReason}
+                  Decision note (
+                  {onOpenProfile && node.decidedBy ? (
+                    <button
+                      type="button"
+                      onClick={() => openMemberProfile(node.decidedBy, node.decidedByName)}
+                      className="hover:text-[#E11D58] dark:hover:text-[#FF4081] hover:underline cursor-pointer"
+                    >
+                      {node.decidedByName}
+                    </button>
+                  ) : (
+                    node.decidedByName
+                  )}
+                  ): {node.decisionReason}
                 </p>
               )}
             </div>
@@ -418,6 +603,12 @@ export function DiscussionPane({
                   icon: MessageSquare,
                 },
                 {
+                  id: 'media' as LowerTab,
+                  label: 'Media',
+                  count: mediaItems.length,
+                  icon: Paperclip,
+                },
+                {
                   id: 'branches' as LowerTab,
                   label: 'Sub-branches',
                   count: childrenNodes.length,
@@ -507,9 +698,19 @@ export function DiscussionPane({
 
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex items-center gap-2 text-xs">
-                              <span className="font-semibold text-zinc-900 dark:text-white">
-                                {msg.authorName}
-                              </span>
+                              {onOpenProfile ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openMemberProfile(msg.authorId, msg.authorName)}
+                                  className="font-semibold text-zinc-900 dark:text-white hover:text-[#E11D58] dark:hover:text-[#FF4081] hover:underline cursor-pointer"
+                                >
+                                  {msg.authorName}
+                                </button>
+                              ) : (
+                                <span className="font-semibold text-zinc-900 dark:text-white">
+                                  {msg.authorName}
+                                </span>
+                              )}
                               {isMine && (
                                 <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
                                   You
@@ -653,9 +854,19 @@ export function DiscussionPane({
                         className="flex flex-wrap items-baseline justify-between gap-2 text-xs py-2 border-b border-zinc-200/70 dark:border-white/10 last:border-0"
                       >
                         <div className="space-y-0.5">
-                          <span className="font-medium text-zinc-900 dark:text-white">
-                            {d.actorName}
-                          </span>{' '}
+                          {onOpenProfile ? (
+                            <button
+                              type="button"
+                              onClick={() => openMemberProfile(d.actorId, d.actorName)}
+                              className="font-medium text-zinc-900 dark:text-white hover:text-[#E11D58] dark:hover:text-[#FF4081] hover:underline cursor-pointer"
+                            >
+                              {d.actorName}
+                            </button>
+                          ) : (
+                            <span className="font-medium text-zinc-900 dark:text-white">
+                              {d.actorName}
+                            </span>
+                          )}{' '}
                           <span className="text-zinc-600 dark:text-zinc-400">
                             moved from <span className="capitalize">{d.fromStatus}</span> to{' '}
                             <span className="font-medium capitalize text-zinc-900 dark:text-white">
@@ -676,6 +887,134 @@ export function DiscussionPane({
                   </div>
                 )}
               </>
+            )}
+
+            {lowerTab === 'media' && (
+              <div className="space-y-3.5">
+                {canEdit && onUpdateNodeMedia && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100 dark:border-white/10">
+                    <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Images, video, audio, PDF, or TXT · up to 10 MB each ({mediaItems.length}/20)
+                    </div>
+                    <input
+                      ref={mediaInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,audio/mpeg,audio/wav,audio/ogg,audio/mp4,.mp3,.wav,.ogg,.m4a,.pdf,.txt"
+                      onChange={(e) => void handleUploadSiteMedia(e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingSiteMedia || mediaItems.length >= 20}
+                      onClick={() => mediaInputRef.current?.click()}
+                      className="h-8 px-3 rounded-lg bg-[#FF2469] text-white text-xs font-semibold hover:bg-[#E11D58] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {uploadingSiteMedia ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>{uploadingSiteMedia ? 'Uploading...' : 'Add media'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {mediaError && (
+                  <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+                    {mediaError}
+                  </p>
+                )}
+
+                {mediaItems.length === 0 ? (
+                  <div className="py-10 text-center space-y-1.5 rounded-xl border border-dashed border-zinc-200 dark:border-white/12 bg-zinc-50/50 dark:bg-white/[0.02]">
+                    <Paperclip className="w-5 h-5 text-zinc-400 mx-auto" />
+                    <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                      No media attached yet
+                    </p>
+                    <p className="text-[11px] text-zinc-400">
+                      Attach screenshots, videos, voice notes, PDFs, or text files to this site.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {mediaItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-[#0C0C0E] overflow-hidden flex flex-col"
+                      >
+                        {item.kind === 'image' ? (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block bg-zinc-50 dark:bg-[#121217] h-40 overflow-hidden"
+                          >
+                            <SmartImage
+                              src={item.url}
+                              alt={item.name}
+                              source={node.source}
+                              nodeType={node.nodeType}
+                              fit="contain"
+                              className="w-full h-full"
+                            />
+                          </a>
+                        ) : item.kind === 'video' ? (
+                          <video
+                            src={item.url}
+                            controls
+                            preload="metadata"
+                            className="w-full h-40 bg-black object-contain"
+                          />
+                        ) : item.kind === 'audio' ? (
+                          <div className="px-3 py-5 bg-zinc-50 dark:bg-[#121217] flex flex-col items-center gap-2.5">
+                            <Music2 className="w-5 h-5 text-[#FF2469]" />
+                            <audio src={item.url} controls preload="metadata" className="w-full h-8" />
+                          </div>
+                        ) : (
+                          <div className="px-3 py-6 bg-zinc-50 dark:bg-[#121217] flex items-center justify-center">
+                            <FileText className="w-8 h-8 text-zinc-400" />
+                          </div>
+                        )}
+
+                        <div className="px-3 py-2 flex items-center justify-between gap-2 border-t border-zinc-100 dark:border-white/8">
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-zinc-900 dark:text-white truncate">
+                              {item.name}
+                            </div>
+                            <div className="text-[10px] text-zinc-400 font-mono">
+                              {item.kind.toUpperCase()} · {formatFileSize(item.size)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              download={item.kind === 'file' ? item.name : undefined}
+                              title="Open / download"
+                              aria-label={`Download ${item.name}`}
+                              className="w-7 h-7 rounded-lg border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-50 dark:hover:bg-white/10"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </a>
+                            {canEdit && onUpdateNodeMedia && (
+                              <button
+                                type="button"
+                                onClick={() => void handleRemoveSiteMedia(item.id)}
+                                title="Remove attachment"
+                                aria-label={`Remove ${item.name}`}
+                                className="w-7 h-7 rounded-lg border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-400 hover:text-rose-500 hover:border-rose-300 dark:hover:border-rose-500/40 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -789,12 +1128,12 @@ export function DiscussionPane({
                 </button>
                 <button
                   type="button"
-                  onClick={() => insertSnippet('Price check: ')}
+                  onClick={() => insertSnippet('Price check (₹): ')}
                   aria-label="Insert Price note"
                   title="Add Price note"
                   className="w-7 h-7 rounded-lg flex items-center justify-center text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/15 transition-colors cursor-pointer"
                 >
-                  <DollarSign className="w-3.5 h-3.5" />
+                  <IndianRupee className="w-3.5 h-3.5" />
                 </button>
               </div>
 

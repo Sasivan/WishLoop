@@ -2,18 +2,32 @@ import { useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   GitBranch,
   Layers,
   MessageSquare,
 } from 'lucide-react';
-import type { LoopNode, MemberRole, NodeType } from '../types/wishloop';
+import type {
+  CollectionItem,
+  LoopNode,
+  MemberRole,
+  NodeType,
+  SpaceMember,
+} from '../types/wishloop';
+import type { AdvancedFilterState } from '../utils/filterEngine';
 import { formatPriceDisplay } from '../utils/urlSafety';
 import { DecisionStatusLabel, NodeTypeLabel } from './StatusIndicator';
+import { NotionFilterButton } from './ui/AdvancedFilterBar';
 
 interface TreeOutlineViewProps {
   nodes: LoopNode[];
   selectedNodeId: string;
   userRole: MemberRole;
+  filterState?: AdvancedFilterState;
+  onChangeFilterState?: (next: AdvancedFilterState) => void;
+  members?: SpaceMember[];
+  collections?: CollectionItem[];
   onSelectNode: (nodeId: string) => void;
   onAddChild: (nodeType: NodeType, parent: LoopNode) => void;
 }
@@ -22,6 +36,10 @@ export function TreeOutlineView({
   nodes,
   selectedNodeId,
   userRole,
+  filterState,
+  onChangeFilterState,
+  members = [],
+  collections = [],
   onSelectNode,
   onAddChild,
 }: TreeOutlineViewProps) {
@@ -150,21 +168,63 @@ export function TreeOutlineView({
     );
   };
 
-  if (roots.length === 0) {
-    return (
-      <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-10 text-center text-sm text-zinc-500 dark:text-zinc-400">
-        No Loops yet.
-      </div>
-    );
-  }
+  const collapsibleIds = nodes
+    .filter((n) => (childrenMap.get(n.id) || []).length > 0)
+    .map((n) => n.id);
+  const allCollapsed =
+    collapsibleIds.length > 0 && collapsibleIds.every((id) => Boolean(collapsed[id]));
+
+  const toggleAll = () => {
+    if (allCollapsed) {
+      setCollapsed({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const id of collapsibleIds) next[id] = true;
+      setCollapsed(next);
+    }
+  };
 
   return (
     <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-4 space-y-2">
       <div className="flex items-center justify-between px-3 pb-2 border-b border-zinc-100 dark:border-white/10 text-xs text-zinc-500 dark:text-zinc-400">
-        <span className="font-semibold text-zinc-800 dark:text-zinc-200">Decision Tree</span>
-        <span className="font-mono tabular-nums">{nodes.length}</span>
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-zinc-800 dark:text-zinc-200">Decision Tree</span>
+          <span className="font-mono tabular-nums">{nodes.length}</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {filterState && onChangeFilterState && (
+            <NotionFilterButton
+              value={filterState}
+              onChange={onChangeFilterState}
+              members={members}
+              collections={collections}
+              align="right"
+            />
+          )}
+          {collapsibleIds.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleAll}
+              title={allCollapsed ? 'Expand all' : 'Collapse all'}
+              aria-label={allCollapsed ? 'Expand all branches' : 'Collapse all branches'}
+              className="w-7 h-7 rounded-lg border border-zinc-200/80 dark:border-white/12 flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              {allCollapsed ? (
+                <ChevronsUpDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronsDownUp className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+        </div>
       </div>
-      <div className="space-y-2 pt-1">{roots.map((r) => renderBranch(r, 0))}</div>
+      {roots.length === 0 ? (
+        <div className="py-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
+          No matching branches.
+        </div>
+      ) : (
+        <div className="space-y-2 pt-1">{roots.map((r) => renderBranch(r, 0))}</div>
+      )}
     </div>
   );
 }

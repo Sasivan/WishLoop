@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Timestamp } from 'firebase/firestore';
 import {
   ArrowLeft,
-  ChevronRight,
   Menu,
   Moon,
   Plus,
@@ -13,41 +12,78 @@ import {
 } from 'lucide-react';
 import {
   createInitialDemoState,
+  DEMO_DIRECTORY_USERS,
   DEMO_PERSONAS,
+  DEMO_USER_PROFILES,
+  type DemoDirectoryProfile,
   type DemoState,
 } from '../data/demoSeed';
 import {
-  DECISION_LABELS,
-  type AppSection,
-  type BranchMessage,
-  type CollectionItem,
-  type DecisionEvent,
-  type DecisionStatus,
-  type LoopNode,
-  type MemberRole,
-  type MessageType,
-  type NodeType,
-  type Space,
-  type SpaceInvite,
-  type WorkspaceView,
+  channelMsgKey,
+  createInitialDemoChatState,
+  type DemoChatState,
+} from '../data/demoChatSeed';
+import { deterministicChatId, normalizeChannelSlug } from '../services/chatService';
+import type {
+  AppSection,
+  BranchMessage,
+  ChatChannel,
+  ChatMessage,
+  ChatMessageKind,
+  CollectionItem,
+  CollectionKind,
+  DecisionEvent,
+  DecisionStatus,
+  DirectChat,
+  FriendRequest,
+  LoopNode,
+  MemberRole,
+  MessageType,
+  NodeType,
+  ProfileTarget,
+  SiteMediaItem,
+  Space,
+  SpaceInvite,
+  SpaceVisibility,
+  UsernameRecord,
+  WorkspaceView,
 } from '../types/wishloop';
+import { DECISION_LABELS } from '../types/wishloop';
 import {
   EMPTY_FILTER_STATE,
   evaluateFilterState,
   type AdvancedFilterState,
 } from '../utils/filterEngine';
+import {
+  buildVisibilityMutationPlan,
+  canAccessResolved,
+  resolveCollectionVisibility,
+  resolveNodeVisibility,
+  type VisibilityOptions,
+} from '../utils/visibility';
 import { extractDomain, slugId } from '../utils/urlSafety';
 import { CardGridView } from './CardGridView';
 import { ComparisonView } from './ComparisonView';
+import { FolderPageView } from './FolderPageView';
+import { HomeCanvasView } from './HomeCanvasView';
 import { InsightsView } from './InsightsView';
+import { MessagesPage } from './messages/MessagesPage';
+import { PersonalProfilePage } from './PersonalProfilePage';
+import { ProfileModal } from './ProfileModal';
 import { SearchHistoryView } from './SearchHistoryView';
 import { SearchQuickModal } from './SearchQuickModal';
 import { ShareLinkModal } from './ShareLinkModal';
 import { SharePageView, type MembersDemoAdapter } from './SharePageView';
 import { CreateCollectionModal, CreateSpaceModal } from './SpaceModals';
 import { TreeOutlineView } from './TreeOutlineView';
-import { AdvancedFilterBar } from './ui/AdvancedFilterBar';
+import { UnsortedView } from './UnsortedView';
+import {
+  PrivateShareNotifyProvider,
+  type PrivateShareEvent,
+  type ShareablePerson,
+} from './VisibilityControl';
 import { ConversationWorkspacePane } from './ui/ConversationWorkspacePane';
+import { UserAvatar } from './ui/UserAvatar';
 import { CustomSelect } from './ui/CustomSelect';
 import { WorkspaceSidebar } from './ui/WorkspaceSidebar';
 
@@ -69,10 +105,18 @@ export function DemoWorkspace({
   onSignIn,
 }: DemoWorkspaceProps) {
   const [demoState, setDemoState] = useState<DemoState>(() => createInitialDemoState());
+  const [demoChat, setDemoChat] = useState<DemoChatState>(() => {
+    const initial = createInitialDemoState();
+    return createInitialDemoChatState(initial.spaces, initial.nodesBySpace);
+  });
+  const [activeChatTarget, setActiveChatTarget] = useState<{ kind: 'channel' | 'dm'; id: string }>({
+    kind: 'channel',
+    id: 'general',
+  });
   const [personaId, setPersonaId] = useState<string>(DEMO_PERSONAS[0].uid);
 
   const [section, setSection] = useState<AppSection>('workspace');
-  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('conversation');
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -98,6 +142,10 @@ export function DemoWorkspace({
   const [searchPopupOpen, setSearchPopupOpen] = useState(false);
   const [searchInitialQuery, setSearchInitialQuery] = useState('');
   const [selectedNodeId, setSelectedNodeId] = useState<string>('demo_node_aeron');
+  const [focusedShareNodeId, setFocusedShareNodeId] = useState<string | null>(null);
+  const [demoProfilesMap, setDemoProfilesMap] =
+    useState<Record<string, DemoDirectoryProfile>>(DEMO_USER_PROFILES);
+  const [profileModalTarget, setProfileModalTarget] = useState<ProfileTarget | null>(null);
 
   useEffect(() => {
     try {
@@ -128,6 +176,12 @@ export function DemoWorkspace({
 
   const [spaceModalOpen, setSpaceModalOpen] = useState(false);
   const [collectionModalOpen, setCollectionModalOpen] = useState(false);
+  const [collectionModalDefaults, setCollectionModalDefaults] = useState<{
+    parentId: string;
+    kind: CollectionKind;
+    visibility?: SpaceVisibility;
+  }>({ parentId: '', kind: 'folder' });
+  const [visibilityNotice, setVisibilityNotice] = useState('');
   const [shareModalState, setShareModalState] = useState<{
     open: boolean;
     mode: 'create' | 'edit';
@@ -147,16 +201,44 @@ export function DemoWorkspace({
     [personaId]
   );
 
+  // Strict privacy isolation: only show spaces activePersona can access (private spaces only for owner)
+  const visibleMemberships = useMemo(
+    () =>
+      demoState.memberships.filter((m) => {
+        const sp = demoState.spaces[m.spaceId];
+        const isMember = (demoState.membersBySpace[m.spaceId] || []).some(
+          (mem) => mem.uid === activePersona.uid
+        );
+        if (!isMember) return false;
+        if (sp?.visibility === 'private' && sp.ownerId !== activePersona.uid) {
+          return false;
+        }
+        return true;
+      }),
+    [demoState.memberships, demoState.spaces, demoState.membersBySpace, activePersona.uid]
+  );
+
+  useEffect(() => {
+    if (visibleMemberships.length === 0) return;
+    if (!visibleMemberships.some((m) => m.spaceId === activeSpaceId)) {
+      const nextId = visibleMemberships[0].spaceId;
+      setActiveSpaceId(nextId);
+      setSelectedCollectionId('all');
+      setSelectedNodeId(demoState.nodesBySpace[nextId]?.[0]?.id || '');
+      setFocusedShareNodeId(null);
+    }
+  }, [visibleMemberships, activeSpaceId, demoState.nodesBySpace]);
+
   const activeSpace = demoState.spaces[activeSpaceId] || null;
   const members = useMemo(
     () => demoState.membersBySpace[activeSpaceId] || [],
     [demoState.membersBySpace, activeSpaceId]
   );
-  const collections = useMemo(
+  const rawCollections = useMemo(
     () => demoState.collectionsBySpace[activeSpaceId] || [],
     [demoState.collectionsBySpace, activeSpaceId]
   );
-  const nodes = useMemo(
+  const rawNodes = useMemo(
     () => demoState.nodesBySpace[activeSpaceId] || [],
     [demoState.nodesBySpace, activeSpaceId]
   );
@@ -167,6 +249,68 @@ export function DemoWorkspace({
   }, [members, activePersona]);
 
   const canEdit = userRole === 'owner' || userRole === 'editor';
+  const isOwner = userRole === 'owner';
+
+  const collections = useMemo(() => {
+    const spaceVis = activeSpace.visibility || 'shared';
+    const spaceSharedUids = activeSpace.sharedWithUids || [];
+    return rawCollections.filter((c) => {
+      const resolved = resolveCollectionVisibility(
+        spaceVis,
+        rawCollections,
+        c,
+        activeSpace.name,
+        spaceSharedUids
+      );
+      return canAccessResolved(resolved, activePersona.uid, isOwner, c.createdBy);
+    });
+  }, [rawCollections, isOwner, activePersona.uid, activeSpace.visibility, activeSpace.name, activeSpace.sharedWithUids]);
+
+  const nodes = useMemo(() => {
+    const spaceVis = activeSpace.visibility || 'shared';
+    const spaceSharedUids = activeSpace.sharedWithUids || [];
+    return rawNodes.filter((n) => {
+      const resolved = resolveNodeVisibility(
+        spaceVis,
+        rawCollections,
+        n,
+        activeSpace.name,
+        spaceSharedUids
+      );
+      return canAccessResolved(resolved, activePersona.uid, isOwner, n.sharerId);
+    });
+  }, [rawNodes, rawCollections, isOwner, activePersona.uid, activeSpace.visibility, activeSpace.name, activeSpace.sharedWithUids]);
+
+  const friendUids = useMemo(
+    () => new Set(demoState.friends.map((f) => f.uid)),
+    [demoState.friends]
+  );
+
+  const shareablePeople = useMemo<ShareablePerson[]>(() => {
+    const map = new Map<string, ShareablePerson>();
+    for (const m of members) {
+      if (m.uid === activePersona.uid) continue;
+      map.set(m.uid, {
+        uid: m.uid,
+        displayName: m.displayName,
+        username: m.username,
+        photoUrl: m.photoUrl,
+        role: m.role,
+      });
+    }
+    for (const f of demoState.friends) {
+      if (f.uid === activePersona.uid) continue;
+      if (!map.has(f.uid)) {
+        map.set(f.uid, {
+          uid: f.uid,
+          displayName: f.displayName,
+          username: f.username,
+          photoUrl: f.photoUrl,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [members, demoState.friends, activePersona.uid]);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
@@ -175,8 +319,8 @@ export function DemoWorkspace({
       selectedCollectionId === 'all'
         ? nodes
         : nodes.filter((n) => n.collectionId === selectedCollectionId);
-    return evaluateFilterState(byCollection, filterState);
-  }, [nodes, selectedCollectionId, filterState]);
+    return evaluateFilterState(byCollection, filterState, { friendUids });
+  }, [nodes, selectedCollectionId, filterState, friendUids]);
 
   const rootLoops = useMemo(
     () => filteredNodes.filter((n) => n.nodeType === 'loop'),
@@ -227,18 +371,49 @@ export function DemoWorkspace({
     [demoState.decisionsByNode, activeSelectedId]
   );
 
-  // Cross-space aggregates for Action Inbox & Search
-  const globalNodes = useMemo(
-    () => Object.values(demoState.nodesBySpace).flat(),
-    [demoState.nodesBySpace]
+  // Cross-space aggregates scoped strictly to Spaces, folders, and nodes visible to activePersona
+  const visibleSpaceIdSet = useMemo(
+    () => new Set(visibleMemberships.map((m) => m.spaceId)),
+    [visibleMemberships]
   );
+  const globalNodes = useMemo(() => {
+    return Object.entries(demoState.nodesBySpace)
+      .filter(([spaceId]) => visibleSpaceIdSet.has(spaceId))
+      .flatMap(([spaceId, list]) => {
+        const sp = demoState.spaces[spaceId];
+        const mems = demoState.membersBySpace[spaceId] || [];
+        const isSpaceOwner = mems.some((m) => m.uid === activePersona.uid && m.role === 'owner');
+        const cols = demoState.collectionsBySpace[spaceId] || [];
+        const spaceVis = sp?.visibility || 'shared';
+        const spaceName = sp?.name || 'Space';
+
+        return list.filter((n) => {
+          const resolved = resolveNodeVisibility(spaceVis, cols, n, spaceName);
+          return canAccessResolved(resolved, activePersona.uid, isSpaceOwner, n.sharerId);
+        });
+      });
+  }, [
+    demoState.nodesBySpace,
+    demoState.spaces,
+    demoState.membersBySpace,
+    demoState.collectionsBySpace,
+    visibleSpaceIdSet,
+    activePersona.uid,
+  ]);
+  const visibleNodeIdSet = useMemo(() => new Set(globalNodes.map((n) => n.id)), [globalNodes]);
   const globalMessages = useMemo(
-    () => Object.values(demoState.messagesByNode).flat(),
-    [demoState.messagesByNode]
+    () =>
+      Object.entries(demoState.messagesByNode)
+        .filter(([nodeId]) => visibleNodeIdSet.has(nodeId))
+        .flatMap(([, list]) => list),
+    [demoState.messagesByNode, visibleNodeIdSet]
   );
   const globalDecisions = useMemo(
-    () => Object.values(demoState.decisionsByNode).flat(),
-    [demoState.decisionsByNode]
+    () =>
+      Object.entries(demoState.decisionsByNode)
+        .filter(([nodeId]) => visibleNodeIdSet.has(nodeId))
+        .flatMap(([, list]) => list),
+    [demoState.decisionsByNode, visibleNodeIdSet]
   );
 
   const inboxBadgeCount = useMemo(() => {
@@ -252,13 +427,21 @@ export function DemoWorkspace({
     return reqs + reminders;
   }, [globalMessages, globalNodes, activePersona.uid]);
 
+  const unsortedNodesCount = useMemo(() => {
+    const colIds = new Set(collections.map((c) => c.id));
+    return nodes.filter((n) => !n.collectionId || !colIds.has(n.collectionId)).length;
+  }, [nodes, collections]);
+
   const handleResetDemo = () => {
     setDemoState(createInitialDemoState());
+    setDemoProfilesMap(DEMO_USER_PROFILES);
     setPersonaId(DEMO_PERSONAS[0].uid);
     setActiveSpaceId('demo_space_studio');
     setSelectedCollectionId('all');
     setFilterState(EMPTY_FILTER_STATE);
     setSelectedNodeId('demo_node_aeron');
+    setFocusedShareNodeId(null);
+    setProfileModalTarget(null);
     setSection('workspace');
     setWorkspaceView('conversation');
   };
@@ -268,8 +451,298 @@ export function DemoWorkspace({
     setSelectedCollectionId('all');
     setFilterState(EMPTY_FILTER_STATE);
     setSelectedNodeId(nodeId);
+    setFocusedShareNodeId(null);
     setSection('workspace');
     setWorkspaceView('conversation');
+  };
+
+  const handleOpenShareTree = (spaceId: string, nodeId: string) => {
+    if (spaceId) setActiveSpaceId(spaceId);
+    setFocusedShareNodeId(nodeId || null);
+    setSection('share');
+  };
+
+  const handleDemoToggleFriend = (record: UsernameRecord) => {
+    setDemoState((prev) => {
+      const exists = prev.friends.some((f) => f.uid === record.uid);
+      return {
+        ...prev,
+        friends: exists
+          ? prev.friends.filter((f) => f.uid !== record.uid)
+          : [
+              {
+                uid: record.uid,
+                username: record.username,
+                displayName: record.displayName,
+                photoUrl: record.photoUrl,
+                addedAt: Timestamp.now(),
+              },
+              ...prev.friends,
+            ],
+      };
+    });
+  };
+
+  const handleDemoSendFriendRequest = async (record: UsernameRecord) => {
+    const nowTs = Timestamp.now();
+    setDemoState((prev) => {
+      if (prev.friends.some((f) => f.uid === record.uid)) return prev;
+      if (
+        prev.friendRequests.some(
+          (r) =>
+            r.status === 'pending' &&
+            ((r.fromUid === activePersona.uid && r.toUid === record.uid) ||
+              (r.fromUid === record.uid && r.toUid === activePersona.uid))
+        )
+      ) {
+        return prev;
+      }
+      const nextReq: FriendRequest = {
+        id: `${activePersona.uid}_${record.uid}`,
+        fromUid: activePersona.uid,
+        fromUsername: activePersona.username,
+        fromDisplayName: activePersona.displayName,
+        fromPhotoUrl: '',
+        toUid: record.uid,
+        toUsername: record.username,
+        toDisplayName: record.displayName,
+        toPhotoUrl: record.photoUrl,
+        status: 'pending',
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      };
+      return { ...prev, friendRequests: [nextReq, ...prev.friendRequests] };
+    });
+  };
+
+  const handleDemoRespondFriendRequest = async (
+    req: FriendRequest,
+    decision: 'accepted' | 'declined'
+  ) => {
+    const nowTs = Timestamp.now();
+    setDemoState((prev) => {
+      const nextRequests = prev.friendRequests.map((r) =>
+        r.id === req.id ? { ...r, status: decision, updatedAt: nowTs } : r
+      );
+      if (decision !== 'accepted') {
+        return { ...prev, friendRequests: nextRequests };
+      }
+      const peerUid = req.fromUid === activePersona.uid ? req.toUid : req.fromUid;
+      const peerName = req.fromUid === activePersona.uid ? req.toDisplayName : req.fromDisplayName;
+      const peerUser = req.fromUid === activePersona.uid ? req.toUsername : req.fromUsername;
+      const peerPhoto = req.fromUid === activePersona.uid ? req.toPhotoUrl : req.fromPhotoUrl;
+      const already = prev.friends.some((f) => f.uid === peerUid);
+      return {
+        ...prev,
+        friendRequests: nextRequests,
+        friends: already
+          ? prev.friends
+          : [
+              {
+                uid: peerUid,
+                username: peerUser,
+                displayName: peerName,
+                photoUrl: peerPhoto,
+                addedAt: nowTs,
+              },
+              ...prev.friends,
+            ],
+      };
+    });
+  };
+
+  const handleDemoCancelFriendRequest = async (requestId: string) => {
+    setDemoState((prev) => ({
+      ...prev,
+      friendRequests: prev.friendRequests.filter((r) => r.id !== requestId),
+    }));
+  };
+
+  const showVisibilityNotice = (msg: string) => {
+    setVisibilityNotice(msg);
+    window.setTimeout(() => {
+      setVisibilityNotice((cur) => (cur === msg ? '' : cur));
+    }, 4000);
+  };
+
+  const applyDemoMutationPlan = (
+    targetKind: 'collection' | 'node',
+    targetId: string,
+    visibility: SpaceVisibility,
+    sharedWithUids: string[] = [],
+    options?: VisibilityOptions
+  ) => {
+    const nowTs = Timestamp.now();
+    let wasBlocked = false;
+    setDemoState((prev) => {
+      const space = prev.spaces[activeSpaceId];
+      if (!space) return prev;
+      const spaceCols = prev.collectionsBySpace[activeSpaceId] || [];
+      const spaceNodes = prev.nodesBySpace[activeSpaceId] || [];
+      const plan = buildVisibilityMutationPlan({
+        spaceId: activeSpaceId,
+        spaceVisibility: space.visibility,
+        spaceSharedWithUids: space.sharedWithUids,
+        collections: spaceCols,
+        nodes: spaceNodes,
+        targetKind,
+        targetId,
+        nextVisibility: visibility,
+        nextSharedWithUids: sharedWithUids,
+        options,
+        canWidenSpace: isOwner,
+      });
+      if (plan.blockedBySpace) {
+        wasBlocked = true;
+        return prev;
+      }
+
+      const colPatch = new Map(
+        plan.ops
+          .filter((op) => op.kind === 'collection')
+          .map((op) => [op.id, op])
+      );
+      const nodePatch = new Map(
+        plan.ops
+          .filter((op) => op.kind === 'node')
+          .map((op) => [op.id, op])
+      );
+
+      return {
+        ...prev,
+        spaces: plan.newSpaceVisibility
+          ? {
+              ...prev.spaces,
+              [activeSpaceId]: {
+                ...space,
+                visibility: plan.newSpaceVisibility,
+                sharedWithUids:
+                  plan.newSpaceVisibility === 'shared'
+                    ? plan.newSpaceSharedWithUids ?? space.sharedWithUids ?? []
+                    : [],
+                updatedAt: nowTs,
+              },
+            }
+          : prev.spaces,
+        memberships: plan.newSpaceVisibility
+          ? prev.memberships.map((m) =>
+              m.spaceId === activeSpaceId
+                ? { ...m, visibility: plan.newSpaceVisibility! }
+                : m
+            )
+          : prev.memberships,
+        collectionsBySpace:
+          colPatch.size > 0
+            ? {
+                ...prev.collectionsBySpace,
+                [activeSpaceId]: spaceCols.map((c) => {
+                  const p = colPatch.get(c.id);
+                  return p
+                    ? {
+                        ...c,
+                        visibility: p.visibility,
+                        sharedWithUids: p.sharedWithUids,
+                        updatedAt: nowTs,
+                      }
+                    : c;
+                }),
+              }
+            : prev.collectionsBySpace,
+        nodesBySpace:
+          nodePatch.size > 0
+            ? {
+                ...prev.nodesBySpace,
+                [activeSpaceId]: spaceNodes.map((n) => {
+                  const p = nodePatch.get(n.id);
+                  return p
+                    ? {
+                        ...n,
+                        visibility: p.visibility,
+                        sharedWithUids: p.sharedWithUids,
+                        updatedAt: nowTs,
+                      }
+                    : n;
+                }),
+              }
+            : prev.nodesBySpace,
+      };
+    });
+    if (wasBlocked) {
+      showVisibilityNotice('Only the Space owner can widen the top-level Space visibility.');
+    }
+  };
+
+  const handleDemoChangeCollectionVisibility = async (
+    collectionId: string,
+    visibility: SpaceVisibility,
+    sharedWithUids: string[] = [],
+    options?: VisibilityOptions
+  ) => {
+    applyDemoMutationPlan('collection', collectionId, visibility, sharedWithUids, options);
+  };
+
+  const handleDemoChangeNodeVisibility = async (
+    nodeId: string,
+    visibility: SpaceVisibility,
+    sharedWithUids: string[] = [],
+    options?: VisibilityOptions
+  ) => {
+    applyDemoMutationPlan('node', nodeId, visibility, sharedWithUids, options);
+  };
+
+  const handleDemoUpdateNodeMedia = async (nodeId: string, mediaItems: SiteMediaItem[]) => {
+    setDemoState((prev) => ({
+      ...prev,
+      nodesBySpace: {
+        ...prev.nodesBySpace,
+        [activeSpaceId]: (prev.nodesBySpace[activeSpaceId] || []).map((n) =>
+          n.id === nodeId ? { ...n, mediaItems } : n
+        ),
+      },
+    }));
+  };
+
+  const handleDemoPrivateShareNotify = async (event: PrivateShareEvent) => {
+    if (event.recipientUids.length === 0) return;
+    setVisibilityNotice(
+      `Sent "${event.targetTitle}" privately to ${event.recipientUids.length} ${event.recipientUids.length === 1 ? 'person' : 'people'}.`
+    );
+    window.setTimeout(() => setVisibilityNotice(''), 3200);
+  };
+
+  const openCreateCollectionModal = (
+    parentId = '',
+    kind: CollectionKind = 'folder',
+    visibility?: SpaceVisibility
+  ) => {
+    setCollectionModalDefaults({ parentId, kind, visibility });
+    setCollectionModalOpen(true);
+  };
+
+  const handleDemoSaveProfile = async (updates: {
+    displayName: string;
+    headline: string;
+    bio: string;
+    location: string;
+    website: string;
+    photoUrl?: string;
+  }) => {
+    setDemoProfilesMap((prev) => ({
+      ...prev,
+      [activePersona.uid]: {
+        ...(prev[activePersona.uid] || {
+          uid: activePersona.uid,
+          username: activePersona.username,
+          displayName: activePersona.displayName,
+          photoUrl: '',
+          headline: '',
+          bio: '',
+          location: '',
+          website: '',
+        }),
+        ...updates,
+      },
+    }));
   };
 
   const handleCreateNode = async (payload: {
@@ -308,7 +781,7 @@ export function DemoWorkspace({
       source: resolvedSource,
       imageUrl: payload.imageUrl,
       price: payload.price,
-      currency: payload.currency || (payload.price ? 'USD' : ''),
+      currency: payload.currency || (payload.price ? 'INR' : ''),
       notes: payload.notes,
       specs: payload.specs,
       decisionStatus: 'exploring',
@@ -561,6 +1034,87 @@ export function DemoWorkspace({
   const membersDemoAdapter: MembersDemoAdapter = useMemo(
     () => ({
       invites: demoState.invitesBySpace[activeSpaceId] || [],
+      friends: demoState.friends || [],
+      messagesByNode: demoState.messagesByNode,
+      decisionsByNode: demoState.decisionsByNode,
+      onRemoveFriend: (friendUid) => {
+        setDemoState((prev) => ({
+          ...prev,
+          friends: prev.friends.filter((f) => f.uid !== friendUid),
+        }));
+      },
+      onShareToFriend: (friend, role) => {
+        setDemoState((prev) => {
+          const current = prev.membersBySpace[activeSpaceId] || [];
+          if (current.some((m) => m.uid === friend.uid)) return prev;
+          return {
+            ...prev,
+            membersBySpace: {
+              ...prev.membersBySpace,
+              [activeSpaceId]: [
+                ...current,
+                {
+                  uid: friend.uid,
+                  username: friend.username,
+                  displayName: friend.displayName,
+                  photoUrl: friend.photoUrl,
+                  role,
+                  inviteCode: 'friend_share',
+                  joinedAt: Timestamp.now(),
+                },
+              ],
+            },
+          };
+        });
+      },
+      onToggleVisibility: (visibility, sharedWithUids = [], options) => {
+        const cleanUids = visibility === 'shared' ? sharedWithUids : [];
+        const nowTs = Timestamp.now();
+        setDemoState((prev) => {
+          const space = prev.spaces[activeSpaceId];
+          if (!space) return prev;
+          return {
+            ...prev,
+            spaces: {
+              ...prev.spaces,
+              [activeSpaceId]: {
+                ...space,
+                visibility,
+                sharedWithUids: cleanUids,
+                updatedAt: nowTs,
+              },
+            },
+            memberships: prev.memberships.map((m) =>
+              m.spaceId === activeSpaceId ? { ...m, visibility } : m
+            ),
+            collectionsBySpace: options?.applyToChildren
+              ? {
+                  ...prev.collectionsBySpace,
+                  [activeSpaceId]: (prev.collectionsBySpace[activeSpaceId] || []).map((c) => ({
+                    ...c,
+                    visibility,
+                    sharedWithUids: cleanUids,
+                    updatedAt: nowTs,
+                  })),
+                }
+              : prev.collectionsBySpace,
+            nodesBySpace: options?.applyToChildren
+              ? {
+                  ...prev.nodesBySpace,
+                  [activeSpaceId]: (prev.nodesBySpace[activeSpaceId] || []).map((n) => ({
+                    ...n,
+                    visibility,
+                    sharedWithUids: cleanUids,
+                    updatedAt: nowTs,
+                  })),
+                }
+              : prev.nodesBySpace,
+          };
+        });
+      },
+      onChangeFolderVisibility: (collectionId, visibility, sharedWithUids = [], options) => {
+        void handleDemoChangeCollectionVisibility(collectionId, visibility, sharedWithUids, options);
+      },
       onCreateInvite: (role, invitedEmail) => {
         const code = `WL-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
         const invite: SpaceInvite = {
@@ -617,10 +1171,19 @@ export function DemoWorkspace({
         }));
       },
     }),
-    [demoState.invitesBySpace, activeSpaceId, activeSpace?.name, activePersona]
+    [
+      demoState.invitesBySpace,
+      demoState.friends,
+      demoState.messagesByNode,
+      demoState.decisionsByNode,
+      activeSpaceId,
+      activeSpace?.name,
+      activePersona,
+    ]
   );
 
   return (
+    <PrivateShareNotifyProvider value={handleDemoPrivateShareNotify}>
     <div className="min-h-screen bg-zinc-50 dark:bg-[#010101] text-zinc-900 dark:text-zinc-100 flex relative">
       <div
         aria-hidden="true"
@@ -636,32 +1199,42 @@ export function DemoWorkspace({
         onCloseMobile={() => setMobileMenuOpen(false)}
         section={section}
         workspaceView={workspaceView}
-        onSelectSection={setSection}
+        onSelectSection={(next) => {
+          if (next !== 'share') setFocusedShareNodeId(null);
+          setSection(next);
+        }}
         onSelectWorkspaceView={(view) => {
+          setFocusedShareNodeId(null);
           setWorkspaceView(view);
           setSection('workspace');
         }}
         onOpenSearchPopup={() => setSearchPopupOpen(true)}
         inboxBadgeCount={inboxBadgeCount}
-        memberships={demoState.memberships}
+        memberships={visibleMemberships}
         activeSpaceId={activeSpaceId}
         activeSpace={activeSpace}
         collections={collections}
+        collectionsBySpace={demoState.collectionsBySpace}
         selectedCollectionId={selectedCollectionId}
         totalNodesCount={nodes.length}
+        unsortedNodesCount={unsortedNodesCount}
         canEdit={canEdit}
         onSelectSpace={(spaceId) => {
           setActiveSpaceId(spaceId);
           setSelectedCollectionId('all');
           setSelectedNodeId(demoState.nodesBySpace[spaceId]?.[0]?.id || '');
+          setFocusedShareNodeId(null);
           setSection('workspace');
+          setWorkspaceView('folder');
         }}
         onSelectCollection={(collectionId) => {
           setSelectedCollectionId(collectionId);
+          setFocusedShareNodeId(null);
           setSection('workspace');
+          setWorkspaceView('folder');
         }}
         onCreateSpace={() => setSpaceModalOpen(true)}
-        onCreateCollection={() => setCollectionModalOpen(true)}
+        onCreateCollection={(parentId, kind) => openCreateCollectionModal(parentId || '', kind || 'folder')}
         footerSlot={
           <div className="space-y-2.5">
             <div className="space-y-1">
@@ -696,7 +1269,7 @@ export function DemoWorkspace({
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 relative z-10">
-        {/* Clean Separated Top Navbar */}
+        {/* Clean Minimal Top Navbar */}
         <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#010101]/90 backdrop-blur-md border-b border-zinc-200 dark:border-white/10 px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -708,38 +1281,9 @@ export function DemoWorkspace({
               <Menu className="w-4 h-4" />
             </button>
 
-            {sidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setSidebarCollapsed(false)}
-                aria-label="Open sidebar"
-                title="Open sidebar (>)"
-                className="group/reopen hidden lg:flex w-8 h-8 rounded-lg bg-gradient-to-br from-[#FF2469] to-[#B8184D] items-center justify-center text-white text-xs font-bold shadow-xs relative overflow-hidden cursor-pointer shrink-0"
-              >
-                <span className="transition-all duration-150 group-hover/reopen:opacity-0 group-hover/reopen:translate-x-2">
-                  W
-                </span>
-                <ChevronRight className="w-4 h-4 absolute opacity-0 -translate-x-2 transition-all duration-150 group-hover/reopen:opacity-100 group-hover/reopen:translate-x-0" />
-              </button>
-            )}
-
-            <div className="flex items-center gap-1.5 text-xs sm:text-sm min-w-0">
-              <span className="font-semibold text-zinc-900 dark:text-white truncate">
-                {section === 'search'
-                  ? 'Search'
-                  : section === 'share'
-                  ? `Share · ${activeSpace?.name || 'Demo'}`
-                  : activeSpace?.name || 'Demo'}
-              </span>
-              {section === 'workspace' && selectedCollectionId !== 'all' && (
-                <>
-                  <ChevronRight className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                  <span className="text-zinc-500 dark:text-zinc-400 truncate">
-                    {collections.find((c) => c.id === selectedCollectionId)?.title}
-                  </span>
-                </>
-              )}
-            </div>
+            <span className="lg:hidden text-base font-bold tracking-tight font-display text-zinc-900 dark:text-white truncate">
+              WishLoop
+            </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -752,6 +1296,26 @@ export function DemoWorkspace({
             >
               <Search className="w-4 h-4" />
             </button>
+
+            {activeSpace && canEdit && (
+              <button
+                type="button"
+                onClick={() =>
+                  setShareModalState({
+                    open: true,
+                    mode: 'create',
+                    nodeType: 'loop',
+                    parentNode: null,
+                    editingNode: null,
+                  })
+                }
+                aria-label="Add link"
+                title="Add link"
+                className="w-9 h-9 rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -773,28 +1337,28 @@ export function DemoWorkspace({
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {section === 'workspace' && activeSpace && canEdit && (
-              <>
-                <span className="h-5 w-px bg-zinc-200 dark:bg-white/12 mx-0.5 hidden sm:inline-block" aria-hidden="true" />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setShareModalState({
-                      open: true,
-                      mode: 'create',
-                      nodeType: 'loop',
-                      parentNode: null,
-                      editingNode: null,
-                    })
-                  }
-                  aria-label="Share Link"
-                  className="inline-flex items-center justify-center gap-1.5 w-9 sm:w-auto sm:px-3.5 h-9 text-xs font-semibold rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Share Link</span>
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedShareNodeId(null);
+                setSection('profile');
+              }}
+              aria-label="Open profile"
+              title={demoProfilesMap[activePersona.uid]?.displayName || activePersona.displayName}
+              className={`rounded-full p-0.5 transition-all cursor-pointer shrink-0 ${
+                section === 'profile'
+                  ? 'ring-2 ring-[#FF2469] ring-offset-2 ring-offset-white dark:ring-offset-[#010101]'
+                  : 'hover:ring-2 hover:ring-zinc-300 dark:hover:ring-white/25'
+              }`}
+            >
+              <UserAvatar
+                name={demoProfilesMap[activePersona.uid]?.displayName || activePersona.displayName}
+                photoUrl={demoProfilesMap[activePersona.uid]?.photoUrl || ''}
+                size="md"
+                shape="circle"
+                accent
+              />
+            </button>
 
             {!isSignedIn && onSignIn && (
               <button
@@ -810,11 +1374,83 @@ export function DemoWorkspace({
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
-          {section === 'search' ? (
+        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full min-w-0 mx-auto overflow-x-hidden">
+          {visibilityNotice && (
+            <div className="mb-4 px-3.5 py-2 rounded-lg border border-amber-300/70 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+              <span>{visibilityNotice}</span>
+              <button
+                type="button"
+                onClick={() => setVisibilityNotice('')}
+                className="text-[11px] font-medium hover:underline cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          {section === 'profile' ? (
+            <PersonalProfilePage
+              currentUserId={activePersona.uid}
+              fallbackDisplayName={
+                demoProfilesMap[activePersona.uid]?.displayName || activePersona.displayName
+              }
+              fallbackEmail={activePersona.email}
+              profileDetails={demoProfilesMap[activePersona.uid] || null}
+              memberships={visibleMemberships}
+              activeSpace={activeSpace}
+              activeSpaceMembers={members}
+              collections={collections}
+              allSpaces={demoState.spaces}
+              allCollectionsBySpace={demoState.collectionsBySpace}
+              friends={demoState.friends}
+              friendRequests={demoState.friendRequests}
+              nodes={globalNodes}
+              messages={globalMessages}
+              decisions={globalDecisions}
+              canShareActiveSpace={userRole === 'owner' && activeSpace?.visibility !== 'private'}
+              onSaveProfile={handleDemoSaveProfile}
+              onRespondFriendRequest={handleDemoRespondFriendRequest}
+              onCancelFriendRequest={handleDemoCancelFriendRequest}
+              onRemoveFriend={(uid) =>
+                setDemoState((prev) => ({
+                  ...prev,
+                  friends: prev.friends.filter((f) => f.uid !== uid),
+                }))
+              }
+              onShareActiveSpace={(target, role) => {
+                const existing = demoState.friends.find((f) => f.uid === target.uid);
+                membersDemoAdapter.onShareToFriend(
+                  existing || {
+                    uid: target.uid,
+                    username: target.username || '',
+                    displayName: target.displayName,
+                    photoUrl: target.photoUrl || '',
+                    addedAt: Timestamp.now(),
+                  },
+                  role
+                );
+              }}
+              onOpenSearchPopup={() => setSearchPopupOpen(true)}
+              onOpenProfile={(target) => setProfileModalTarget(target)}
+              onSelectSpace={(spaceId, collectionId) => {
+                setActiveSpaceId(spaceId);
+                setSelectedCollectionId(collectionId || 'all');
+                setSelectedNodeId(demoState.nodesBySpace[spaceId]?.[0]?.id || '');
+                setFocusedShareNodeId(null);
+                setSection('workspace');
+                setWorkspaceView('folder');
+              }}
+              onOpenShareSpace={(spaceId) => handleOpenShareTree(spaceId, '')}
+              onOpenNode={handleJumpToNode}
+            />
+          ) : section === 'search' ? (
             <SearchHistoryView
               initialQuery={searchInitialQuery}
-              memberships={demoState.memberships}
+              currentUserId={activePersona.uid}
+              friends={demoState.friends}
+              friendRequests={demoState.friendRequests}
+              demoUsers={DEMO_DIRECTORY_USERS}
+              demoProfiles={demoProfilesMap}
+              memberships={visibleMemberships}
               members={members}
               collections={collections}
               nodes={globalNodes}
@@ -823,17 +1459,33 @@ export function DemoWorkspace({
               loading={false}
               onRefresh={handleResetDemo}
               onJumpToNode={handleJumpToNode}
+              onAddFriend={handleDemoToggleFriend}
+              onSendFriendRequest={handleDemoSendFriendRequest}
+              onRespondFriendRequest={handleDemoRespondFriendRequest}
+              onCancelFriendRequest={handleDemoCancelFriendRequest}
+              onRemoveFriend={(uid) =>
+                setDemoState((prev) => ({
+                  ...prev,
+                  friends: prev.friends.filter((f) => f.uid !== uid),
+                }))
+              }
+              onOpenProfile={(target) => setProfileModalTarget(target)}
             />
           ) : section === 'share' && activeSpace ? (
             <SharePageView
               space={activeSpace}
               members={members}
               collections={collections}
+              nodes={nodes}
               nodesCount={nodes.length}
+              focusedNodeId={focusedShareNodeId}
               currentUser={activePersona}
               userRole={userRole}
               canEdit={canEdit}
               demoAdapter={membersDemoAdapter}
+              shareablePeople={shareablePeople}
+              onChangeFolderVisibility={handleDemoChangeCollectionVisibility}
+              onChangeNodeVisibility={handleDemoChangeNodeVisibility}
               onShareLink={() =>
                 setShareModalState({
                   open: true,
@@ -843,23 +1495,399 @@ export function DemoWorkspace({
                   editingNode: null,
                 })
               }
-              onCreateFolder={() => setCollectionModalOpen(true)}
+              onCreateFolder={() => openCreateCollectionModal('', 'folder')}
+              onCreatePublicFolder={() => openCreateCollectionModal('', 'folder', 'public')}
+              onOpenSearchPopup={() => setSearchPopupOpen(true)}
+              onOpenProfile={(target) => setProfileModalTarget(target)}
+              onJumpToWorkspaceNode={handleJumpToNode}
+              onAddChildNode={(nodeType, parent) =>
+                setShareModalState({
+                  open: true,
+                  mode: 'create',
+                  nodeType,
+                  parentNode: parent,
+                  editingNode: null,
+                })
+              }
+              onEditNodeDetails={(n) =>
+                setShareModalState({
+                  open: true,
+                  mode: 'edit',
+                  nodeType: n.nodeType,
+                  parentNode: null,
+                  editingNode: n,
+                })
+              }
+              onDecisionChange={handleDecisionChange}
+              onPostMessage={handlePostMessage}
+              onResolveRequest={handleResolveRequest}
             />
           ) : (
             <div className="space-y-4">
-              {workspaceView !== 'conversation' && workspaceView !== 'insights' && (
-                <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <AdvancedFilterBar
-                    compact
-                    value={filterState}
-                    members={members}
-                    collections={collections}
-                    onChange={setFilterState}
-                  />
-                  <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 tabular-nums px-1">
-                    {filteredNodes.length}/{nodes.length} items
-                  </span>
-                </div>
+              {workspaceView === 'home' && activeSpace && (
+                <HomeCanvasView
+                  space={activeSpace}
+                  collections={collections}
+                  nodes={nodes}
+                  members={members}
+                  decisions={globalDecisions}
+                  globalMessages={globalMessages}
+                  messagesByNode={demoState.messagesByNode}
+                  channels={demoChat.channelsBySpace[activeSpaceId] || []}
+                  channelMessagesByKey={demoChat.channelMessages}
+                  currentUserId={activePersona.uid}
+                  theme={theme}
+                  isDemo
+                  canEdit={canEdit}
+                  onOpenNode={(nodeId) => {
+                    setSelectedNodeId(nodeId);
+                    setWorkspaceView('conversation');
+                  }}
+                  onOpenFolder={(colId) => {
+                    setSelectedCollectionId(colId);
+                    setWorkspaceView('folder');
+                  }}
+                  onOpenProfile={(target) => setProfileModalTarget(target)}
+                  onPostMessage={handlePostMessage}
+                  onSendChannelMessage={async (channelId, body) => {
+                    const key = channelMsgKey(activeSpaceId, channelId);
+                    const now = Timestamp.now();
+                    const nextMsg: ChatMessage = {
+                      id: slugId('cmsg'),
+                      spaceId: activeSpaceId,
+                      channelId,
+                      authorId: activePersona.uid,
+                      authorName: activePersona.displayName,
+                      authorPhoto: '',
+                      body: body.trim(),
+                      messageKind: 'text',
+                      codeLanguage: '',
+                      attachmentTitle: '',
+                      attachmentUrl: '',
+                      attachmentRefId: '',
+                      attachmentRefKind: '',
+                      replyToId: '',
+                      replyToAuthor: '',
+                      replyToExcerpt: '',
+                      reactions: {},
+                      pinned: false,
+                      edited: false,
+                      createdAt: now,
+                      updatedAt: now,
+                    };
+                    setDemoChat((prev) => ({
+                      ...prev,
+                      channelMessages: {
+                        ...prev.channelMessages,
+                        [key]: [...(prev.channelMessages[key] || []), nextMsg],
+                      },
+                      channelsBySpace: {
+                        ...prev.channelsBySpace,
+                        [activeSpaceId]: (prev.channelsBySpace[activeSpaceId] || []).map((c) =>
+                          c.id === channelId
+                            ? {
+                                ...c,
+                                lastMessageText: nextMsg.body.slice(0, 140),
+                                lastMessageAuthor: activePersona.displayName,
+                                lastMessageAt: now,
+                                updatedAt: now,
+                              }
+                            : c
+                        ),
+                      },
+                    }));
+                  }}
+                  onOpenMessages={(channelId) => {
+                    if (channelId) {
+                      setActiveChatTarget({ kind: 'channel', id: channelId });
+                    }
+                    setWorkspaceView('messages');
+                  }}
+                />
+              )}
+
+              {workspaceView === 'messages' && activeSpace && (
+                <MessagesPage
+                  space={activeSpace}
+                  members={members}
+                  friends={demoState.friends}
+                  nodes={nodes}
+                  collections={collections}
+                  currentUserId={activePersona.uid}
+                  currentUserName={activePersona.displayName}
+                  canEditChannels={canEdit}
+                  isOwner={isOwner}
+                  channels={demoChat.channelsBySpace[activeSpaceId] || []}
+                  directChats={demoChat.directChats}
+                  activeTarget={activeChatTarget}
+                  messages={
+                    activeChatTarget.kind === 'channel'
+                      ? demoChat.channelMessages[
+                          channelMsgKey(activeSpaceId, activeChatTarget.id)
+                        ] || []
+                      : demoChat.directMessages[activeChatTarget.id] || []
+                  }
+                  onSelectTarget={setActiveChatTarget}
+                  onCreateChannel={async (name, description) => {
+                    const cleanName = normalizeChannelSlug(name) || 'topic';
+                    const id = slugId('ch');
+                    const now = Timestamp.now();
+                    const created: ChatChannel = {
+                      id,
+                      spaceId: activeSpaceId,
+                      name: cleanName,
+                      description: description.trim(),
+                      isDefault: false,
+                      createdBy: activePersona.uid,
+                      lastMessageText: '',
+                      lastMessageAuthor: '',
+                      lastMessageAt: null,
+                      createdAt: now,
+                      updatedAt: now,
+                    };
+                    setDemoChat((prev) => ({
+                      ...prev,
+                      channelsBySpace: {
+                        ...prev.channelsBySpace,
+                        [activeSpaceId]: [...(prev.channelsBySpace[activeSpaceId] || []), created],
+                      },
+                    }));
+                    setActiveChatTarget({ kind: 'channel', id });
+                  }}
+                  onStartDirectChat={async (peer) => {
+                    const chatId = deterministicChatId(activePersona.uid, peer.uid);
+                    const existing = demoChat.directChats.find((d) => d.id === chatId);
+                    if (!existing) {
+                      const meFirst = activePersona.uid < peer.uid;
+                      const now = Timestamp.now();
+                      const created: DirectChat = {
+                        id: chatId,
+                        uidA: meFirst ? activePersona.uid : peer.uid,
+                        uidB: meFirst ? peer.uid : activePersona.uid,
+                        nameA: meFirst ? activePersona.displayName : peer.displayName,
+                        nameB: meFirst ? peer.displayName : activePersona.displayName,
+                        photoA: '',
+                        photoB: meFirst ? peer.photoUrl || '' : '',
+                        lastMessageText: '',
+                        lastMessageAuthor: '',
+                        lastMessageAt: null,
+                        createdAt: now,
+                        updatedAt: now,
+                      };
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        directChats: [created, ...prev.directChats],
+                      }));
+                    }
+                    setActiveChatTarget({ kind: 'dm', id: chatId });
+                  }}
+                  onSendMessage={async (payload: {
+                    body: string;
+                    messageKind: ChatMessageKind;
+                    codeLanguage?: string;
+                    attachmentTitle?: string;
+                    attachmentUrl?: string;
+                    attachmentRefId?: string;
+                    attachmentRefKind?: '' | 'node' | 'collection';
+                    replyTo?: ChatMessage | null;
+                  }) => {
+                    const now = Timestamp.now();
+                    const kind = payload.messageKind || 'text';
+                    const preview =
+                      kind === 'code'
+                        ? `Code (${payload.codeLanguage || 'txt'}): ${payload.body.split('\n')[0]}`
+                        : kind === 'item'
+                        ? payload.attachmentTitle || payload.body
+                        : kind === 'image'
+                        ? payload.attachmentTitle || 'Shared an image'
+                        : payload.body;
+                    const msg: ChatMessage = {
+                      id: slugId(activeChatTarget.kind === 'channel' ? 'cmsg' : 'dmsg'),
+                      spaceId: activeChatTarget.kind === 'channel' ? activeSpaceId : undefined,
+                      channelId: activeChatTarget.kind === 'channel' ? activeChatTarget.id : undefined,
+                      chatId: activeChatTarget.kind === 'dm' ? activeChatTarget.id : undefined,
+                      authorId: activePersona.uid,
+                      authorName: activePersona.displayName,
+                      authorPhoto: '',
+                      body: payload.body,
+                      messageKind: kind,
+                      codeLanguage: payload.codeLanguage || '',
+                      attachmentTitle: payload.attachmentTitle || '',
+                      attachmentUrl: payload.attachmentUrl || '',
+                      attachmentRefId: payload.attachmentRefId || '',
+                      attachmentRefKind: payload.attachmentRefKind || '',
+                      replyToId: payload.replyTo?.id || '',
+                      replyToAuthor: payload.replyTo?.authorName || '',
+                      replyToExcerpt: payload.replyTo?.body.slice(0, 140) || '',
+                      reactions: {},
+                      pinned: false,
+                      edited: false,
+                      createdAt: now,
+                      updatedAt: now,
+                    };
+                    if (activeChatTarget.kind === 'channel') {
+                      const key = channelMsgKey(activeSpaceId, activeChatTarget.id);
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        channelMessages: {
+                          ...prev.channelMessages,
+                          [key]: [...(prev.channelMessages[key] || []), msg],
+                        },
+                        channelsBySpace: {
+                          ...prev.channelsBySpace,
+                          [activeSpaceId]: (prev.channelsBySpace[activeSpaceId] || []).map((c) =>
+                            c.id === activeChatTarget.id
+                              ? {
+                                  ...c,
+                                  lastMessageText: preview.slice(0, 140),
+                                  lastMessageAuthor: activePersona.displayName,
+                                  lastMessageAt: now,
+                                  updatedAt: now,
+                                }
+                              : c
+                          ),
+                        },
+                      }));
+                    } else {
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        directMessages: {
+                          ...prev.directMessages,
+                          [activeChatTarget.id]: [
+                            ...(prev.directMessages[activeChatTarget.id] || []),
+                            msg,
+                          ],
+                        },
+                        directChats: prev.directChats.map((d) =>
+                          d.id === activeChatTarget.id
+                            ? {
+                                ...d,
+                                lastMessageText: preview.slice(0, 140),
+                                lastMessageAuthor: activePersona.displayName,
+                                lastMessageAt: now,
+                                updatedAt: now,
+                              }
+                            : d
+                        ),
+                      }));
+                    }
+                  }}
+                  onEditMessage={async (msg, nextBody) => {
+                    const now = Timestamp.now();
+                    if (activeChatTarget.kind === 'channel') {
+                      const key = channelMsgKey(activeSpaceId, activeChatTarget.id);
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        channelMessages: {
+                          ...prev.channelMessages,
+                          [key]: (prev.channelMessages[key] || []).map((m) =>
+                            m.id === msg.id ? { ...m, body: nextBody, edited: true, updatedAt: now } : m
+                          ),
+                        },
+                      }));
+                    } else {
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        directMessages: {
+                          ...prev.directMessages,
+                          [activeChatTarget.id]: (
+                            prev.directMessages[activeChatTarget.id] || []
+                          ).map((m) =>
+                            m.id === msg.id ? { ...m, body: nextBody, edited: true, updatedAt: now } : m
+                          ),
+                        },
+                      }));
+                    }
+                  }}
+                  onDeleteMessage={async (msg) => {
+                    if (activeChatTarget.kind === 'channel') {
+                      const key = channelMsgKey(activeSpaceId, activeChatTarget.id);
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        channelMessages: {
+                          ...prev.channelMessages,
+                          [key]: (prev.channelMessages[key] || []).filter((m) => m.id !== msg.id),
+                        },
+                      }));
+                    } else {
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        directMessages: {
+                          ...prev.directMessages,
+                          [activeChatTarget.id]: (
+                            prev.directMessages[activeChatTarget.id] || []
+                          ).filter((m) => m.id !== msg.id),
+                        },
+                      }));
+                    }
+                  }}
+                  onToggleReaction={async (msg, emoji) => {
+                    const toggle = (list: ChatMessage[]) =>
+                      list.map((m) => {
+                        if (m.id !== msg.id) return m;
+                        const curr = m.reactions?.[emoji] || [];
+                        const next = curr.includes(activePersona.uid)
+                          ? curr.filter((u) => u !== activePersona.uid)
+                          : [...curr, activePersona.uid];
+                        const nextMap = { ...(m.reactions || {}) };
+                        if (next.length > 0) nextMap[emoji] = next;
+                        else delete nextMap[emoji];
+                        return { ...m, reactions: nextMap };
+                      });
+                    if (activeChatTarget.kind === 'channel') {
+                      const key = channelMsgKey(activeSpaceId, activeChatTarget.id);
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        channelMessages: {
+                          ...prev.channelMessages,
+                          [key]: toggle(prev.channelMessages[key] || []),
+                        },
+                      }));
+                    } else {
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        directMessages: {
+                          ...prev.directMessages,
+                          [activeChatTarget.id]: toggle(
+                            prev.directMessages[activeChatTarget.id] || []
+                          ),
+                        },
+                      }));
+                    }
+                  }}
+                  onTogglePin={async (msg) => {
+                    const flip = (list: ChatMessage[]) =>
+                      list.map((m) => (m.id === msg.id ? { ...m, pinned: !m.pinned } : m));
+                    if (activeChatTarget.kind === 'channel') {
+                      const key = channelMsgKey(activeSpaceId, activeChatTarget.id);
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        channelMessages: {
+                          ...prev.channelMessages,
+                          [key]: flip(prev.channelMessages[key] || []),
+                        },
+                      }));
+                    } else {
+                      setDemoChat((prev) => ({
+                        ...prev,
+                        directMessages: {
+                          ...prev.directMessages,
+                          [activeChatTarget.id]: flip(
+                            prev.directMessages[activeChatTarget.id] || []
+                          ),
+                        },
+                      }));
+                    }
+                  }}
+                  onOpenNode={(nodeId) => {
+                    setSelectedNodeId(nodeId);
+                    setWorkspaceView('conversation');
+                  }}
+                  onOpenFolder={(colId) => {
+                    setSelectedCollectionId(colId);
+                    setWorkspaceView('folder');
+                  }}
+                />
               )}
 
               {workspaceView === 'conversation' && (
@@ -867,7 +1895,9 @@ export function DemoWorkspace({
                   nodes={nodes}
                   filteredNodes={filteredNodes}
                   rootLoops={rootLoops}
+                  space={activeSpace}
                   collections={collections}
+                  shareablePeople={shareablePeople}
                   filterState={filterState}
                   onChangeFilterState={setFilterState}
                   selectedNode={resolvedSelectedNode}
@@ -911,6 +1941,10 @@ export function DemoWorkspace({
                   onDecisionChange={handleDecisionChange}
                   onPostMessage={handlePostMessage}
                   onResolveRequest={handleResolveRequest}
+                  onChangeNodeVisibility={handleDemoChangeNodeVisibility}
+                  onUpdateNodeMedia={handleDemoUpdateNodeMedia}
+                  onOpenProfile={(target) => setProfileModalTarget(target)}
+                  onOpenShareTree={handleOpenShareTree}
                 />
               )}
 
@@ -919,6 +1953,10 @@ export function DemoWorkspace({
                   nodes={filteredNodes}
                   selectedNodeId={activeSelectedId}
                   userRole={userRole}
+                  filterState={filterState}
+                  onChangeFilterState={setFilterState}
+                  members={members}
+                  collections={collections}
                   onSelectNode={(id) => {
                     setSelectedNodeId(id);
                     setWorkspaceView('conversation');
@@ -935,16 +1973,65 @@ export function DemoWorkspace({
                 />
               )}
 
+              {workspaceView === 'unsorted' && activeSpace && (
+                <UnsortedView
+                  nodes={nodes}
+                  collections={collections}
+                  canEdit={canEdit}
+                  onOpenNode={(id) => {
+                    setSelectedNodeId(id);
+                    setWorkspaceView('conversation');
+                  }}
+                  onEditNode={(n) =>
+                    setShareModalState({
+                      open: true,
+                      mode: 'edit',
+                      nodeType: n.nodeType,
+                      parentNode: null,
+                      editingNode: n,
+                    })
+                  }
+                  onAddUnsortedItem={() => {
+                    setSelectedCollectionId('all');
+                    setShareModalState({
+                      open: true,
+                      mode: 'create',
+                      nodeType: 'loop',
+                      parentNode: null,
+                      editingNode: null,
+                    });
+                  }}
+                  onMoveToFolder={(target, colId) => {
+                    const nowTs = Timestamp.now();
+                    setDemoState((prev) => ({
+                      ...prev,
+                      nodesBySpace: {
+                        ...prev.nodesBySpace,
+                        [activeSpaceId]: (prev.nodesBySpace[activeSpaceId] || []).map((n) =>
+                          n.id === target.id
+                            ? { ...n, collectionId: colId, updatedAt: nowTs }
+                            : n
+                        ),
+                      },
+                    }));
+                  }}
+                />
+              )}
+
               {workspaceView === 'cards' && (
                 <CardGridView
                   nodes={filteredNodes}
                   allNodes={nodes}
                   collections={collections}
+                  members={members}
+                  filterState={filterState}
+                  onChangeFilterState={setFilterState}
                   selectedNodeId={activeSelectedId}
                   onOpenNode={(id) => {
                     setSelectedNodeId(id);
                     setWorkspaceView('conversation');
                   }}
+                  onOpenProfile={(target) => setProfileModalTarget(target)}
                 />
               )}
 
@@ -956,6 +2043,10 @@ export function DemoWorkspace({
                   selectedRootLoopId={activeRootLoopId}
                   userRole={userRole}
                   theme={theme}
+                  filterState={filterState}
+                  onChangeFilterState={setFilterState}
+                  members={members}
+                  collections={collections}
                   onSelectRootLoop={(loopId) => setSelectedNodeId(loopId)}
                   onOpenNode={(id) => {
                     setSelectedNodeId(id);
@@ -964,19 +2055,145 @@ export function DemoWorkspace({
                   onQuickDecision={async (target, toStatus) => {
                     await handleDecisionChange(target, toStatus, '');
                   }}
+                  onOpenProfile={(target) => setProfileModalTarget(target)}
+                />
+              )}
+
+              {workspaceView === 'folder' && activeSpace && (
+                <FolderPageView
+                  space={activeSpace}
+                  collections={collections}
+                  nodes={filteredNodes}
+                  allNodes={nodes}
+                  selectedCollectionId={selectedCollectionId}
+                  currentUserId={activePersona.uid}
+                  isDemo
+                  messagesByNode={demoState.messagesByNode}
+                  decisionsByNode={demoState.decisionsByNode}
+                  members={members}
+                  shareablePeople={shareablePeople}
+                  userRole={userRole}
+                  filterState={filterState}
+                  onChangeFilterState={setFilterState}
+                  onSelectFolder={(cid) => {
+                    setSelectedCollectionId(cid);
+                    setWorkspaceView('folder');
+                  }}
+                  onOpenNode={(id) => {
+                    setSelectedNodeId(id);
+                    setWorkspaceView('conversation');
+                  }}
+                  onOpenCreateCollection={(parentId, kind, vis) =>
+                    openCreateCollectionModal(parentId || '', kind || 'folder', vis)
+                  }
+                  onAddLoopInFolder={(colId) => {
+                    setSelectedCollectionId(colId || 'all');
+                    setShareModalState({
+                      open: true,
+                      mode: 'create',
+                      nodeType: 'loop',
+                      parentNode: null,
+                      editingNode: null,
+                    });
+                  }}
+                  onAddChildNode={(nodeType, parent) =>
+                    setShareModalState({
+                      open: true,
+                      mode: 'create',
+                      nodeType,
+                      parentNode: parent,
+                      editingNode: null,
+                    })
+                  }
+                  onEditNodeDetails={(n) =>
+                    setShareModalState({
+                      open: true,
+                      mode: 'edit',
+                      nodeType: n.nodeType,
+                      parentNode: null,
+                      editingNode: n,
+                    })
+                  }
+                  onDecisionChange={handleDecisionChange}
+                  onPostMessage={handlePostMessage}
+                  onResolveRequest={handleResolveRequest}
+                  onChangeCollectionVisibility={handleDemoChangeCollectionVisibility}
+                  onChangeNodeVisibility={handleDemoChangeNodeVisibility}
+                  onUpdateNodeMedia={handleDemoUpdateNodeMedia}
+                  onChangeSpaceVisibility={
+                    isOwner
+                      ? (vis, uids = [], options) => {
+                          const cleanUids = vis === 'shared' ? uids : [];
+                          const nowTs = Timestamp.now();
+                          setDemoState((prev) => {
+                            const s = prev.spaces[activeSpaceId];
+                            if (!s) return prev;
+                            return {
+                              ...prev,
+                              spaces: {
+                                ...prev.spaces,
+                                [activeSpaceId]: {
+                                  ...s,
+                                  visibility: vis,
+                                  sharedWithUids: cleanUids,
+                                  updatedAt: nowTs,
+                                },
+                              },
+                              memberships: prev.memberships.map((m) =>
+                                m.spaceId === activeSpaceId ? { ...m, visibility: vis } : m
+                              ),
+                              collectionsBySpace: options?.applyToChildren
+                                ? {
+                                    ...prev.collectionsBySpace,
+                                    [activeSpaceId]: (prev.collectionsBySpace[activeSpaceId] || []).map(
+                                      (c) => ({
+                                        ...c,
+                                        visibility: vis,
+                                        sharedWithUids: cleanUids,
+                                        updatedAt: nowTs,
+                                      })
+                                    ),
+                                  }
+                                : prev.collectionsBySpace,
+                              nodesBySpace: options?.applyToChildren
+                                ? {
+                                    ...prev.nodesBySpace,
+                                    [activeSpaceId]: (prev.nodesBySpace[activeSpaceId] || []).map(
+                                      (n) => ({
+                                        ...n,
+                                        visibility: vis,
+                                        sharedWithUids: cleanUids,
+                                        updatedAt: nowTs,
+                                      })
+                                    ),
+                                  }
+                                : prev.nodesBySpace,
+                            };
+                          });
+                        }
+                      : undefined
+                  }
+                  onOpenShareTree={handleOpenShareTree}
+                  onOpenProfile={(target) => setProfileModalTarget(target)}
                 />
               )}
 
               {workspaceView === 'insights' && (
                 <InsightsView
                   spaceNodes={filteredNodes}
-                  memberships={demoState.memberships}
+                  collections={collections}
+                  members={members}
+                  decisions={globalDecisions}
+                  memberships={visibleMemberships}
                   globalNodes={globalNodes}
                   globalMessages={globalMessages}
                   currentUserId={activePersona.uid}
                   theme={theme}
+                  filterState={filterState}
+                  onChangeFilterState={setFilterState}
                   onRefresh={handleResetDemo}
                   onJumpToNode={handleJumpToNode}
+                  onOpenProfile={(target) => setProfileModalTarget(target)}
                 />
               )}
             </div>
@@ -1053,41 +2270,153 @@ export function DemoWorkspace({
           setSelectedCollectionId('all');
           setSelectedNodeId('');
           setSection('workspace');
+          setWorkspaceView('folder');
         }}
       />
 
       <CreateCollectionModal
         open={collectionModalOpen}
+        collections={collections}
+        defaultParentId={collectionModalDefaults.parentId}
+        defaultKind={collectionModalDefaults.kind}
+        defaultVisibility={
+          collectionModalDefaults.visibility ||
+          (() => {
+            if (collectionModalDefaults.parentId && activeSpace) {
+              const parentCol = rawCollections.find((c) => c.id === collectionModalDefaults.parentId);
+              if (parentCol) {
+                return resolveCollectionVisibility(
+                  activeSpace.visibility,
+                  rawCollections,
+                  parentCol,
+                  activeSpace.name
+                ).visibility;
+              }
+            }
+            return activeSpace?.visibility === 'private' ? 'private' : 'shared';
+          })()
+        }
+        spaceVisibility={activeSpace?.visibility || 'shared'}
+        spaceName={activeSpace?.name || 'Space'}
+        availableUsers={shareablePeople}
         onClose={() => setCollectionModalOpen(false)}
         onCreate={async (payload) => {
           if (!activeSpaceId) return;
           const colId = slugId('demo_col');
           const nowTs = Timestamp.now();
+          const cleanUids = payload.visibility === 'shared' ? payload.sharedWithUids || [] : [];
           const newCol: CollectionItem = {
             id: colId,
             spaceId: activeSpaceId,
             title: payload.title,
             occasion: payload.occasion,
             description: payload.description,
+            visibility: payload.visibility,
+            parentId: payload.parentId || '',
+            kind: payload.kind || 'folder',
+            sharedWithUids: cleanUids,
             createdBy: activePersona.uid,
             createdAt: nowTs,
             updatedAt: nowTs,
           };
-          setDemoState((prev) => ({
-            ...prev,
-            collectionsBySpace: {
-              ...prev.collectionsBySpace,
-              [activeSpaceId]: [...(prev.collectionsBySpace[activeSpaceId] || []), newCol],
-            },
-          }));
+          let wasBlocked = false;
+          setDemoState((prev) => {
+            const space = prev.spaces[activeSpaceId];
+            const prevCols = prev.collectionsBySpace[activeSpaceId] || [];
+            const prevNodes = prev.nodesBySpace[activeSpaceId] || [];
+            const nextCols = [...prevCols, newCol];
+            if (!space || !payload.widenParents || payload.visibility === 'private') {
+              return {
+                ...prev,
+                collectionsBySpace: {
+                  ...prev.collectionsBySpace,
+                  [activeSpaceId]: nextCols,
+                },
+              };
+            }
+            const plan = buildVisibilityMutationPlan({
+              spaceId: activeSpaceId,
+              spaceVisibility: space.visibility,
+              collections: nextCols,
+              nodes: prevNodes,
+              targetKind: 'collection',
+              targetId: colId,
+              nextVisibility: payload.visibility,
+              nextSharedWithUids: cleanUids,
+              options: { widenParents: true },
+              canWidenSpace: isOwner,
+            });
+            if (plan.blockedBySpace) {
+              wasBlocked = true;
+              return {
+                ...prev,
+                collectionsBySpace: {
+                  ...prev.collectionsBySpace,
+                  [activeSpaceId]: nextCols,
+                },
+              };
+            }
+            const colPatch = new Map(
+              plan.ops.filter((op) => op.kind === 'collection').map((op) => [op.id, op])
+            );
+            const nodePatch = new Map(
+              plan.ops.filter((op) => op.kind === 'node').map((op) => [op.id, op])
+            );
+            return {
+              ...prev,
+              spaces: plan.newSpaceVisibility
+                ? {
+                    ...prev.spaces,
+                    [activeSpaceId]: { ...space, visibility: plan.newSpaceVisibility, updatedAt: nowTs },
+                  }
+                : prev.spaces,
+              memberships: plan.newSpaceVisibility
+                ? prev.memberships.map((m) =>
+                    m.spaceId === activeSpaceId ? { ...m, visibility: plan.newSpaceVisibility! } : m
+                  )
+                : prev.memberships,
+              collectionsBySpace: {
+                ...prev.collectionsBySpace,
+                [activeSpaceId]: nextCols.map((c) => {
+                  const p = colPatch.get(c.id);
+                  return p
+                    ? { ...c, visibility: p.visibility, sharedWithUids: p.sharedWithUids, updatedAt: nowTs }
+                    : c;
+                }),
+              },
+              nodesBySpace:
+                nodePatch.size > 0
+                  ? {
+                      ...prev.nodesBySpace,
+                      [activeSpaceId]: prevNodes.map((n) => {
+                        const p = nodePatch.get(n.id);
+                        return p
+                          ? { ...n, visibility: p.visibility, sharedWithUids: p.sharedWithUids, updatedAt: nowTs }
+                          : n;
+                      }),
+                    }
+                  : prev.nodesBySpace,
+            };
+          });
+          if (wasBlocked) {
+            showVisibilityNotice(
+              'Folder created, but only the Space owner can widen the top-level Space to public.'
+            );
+          }
           setSelectedCollectionId(colId);
+          setWorkspaceView('folder');
         }}
       />
 
       <SearchQuickModal
         open={searchPopupOpen}
         initialQuery={searchInitialQuery}
-        memberships={demoState.memberships}
+        currentUserId={activePersona.uid}
+        friends={demoState.friends}
+        friendRequests={demoState.friendRequests}
+        demoUsers={DEMO_DIRECTORY_USERS}
+        members={members}
+        memberships={visibleMemberships}
         nodes={globalNodes}
         messages={globalMessages}
         decisions={globalDecisions}
@@ -1097,7 +2426,73 @@ export function DemoWorkspace({
           setSearchInitialQuery(q);
           setSection('search');
         }}
+        onAddFriend={handleDemoToggleFriend}
+        onSendFriendRequest={handleDemoSendFriendRequest}
+        onRespondFriendRequest={handleDemoRespondFriendRequest}
+        onCancelFriendRequest={handleDemoCancelFriendRequest}
+        onRemoveFriend={(uid) =>
+          setDemoState((prev) => ({
+            ...prev,
+            friends: prev.friends.filter((f) => f.uid !== uid),
+          }))
+        }
+        onOpenProfile={(target) => setProfileModalTarget(target)}
+      />
+
+      <ProfileModal
+        target={profileModalTarget}
+        currentUserId={activePersona.uid}
+        isDemo
+        demoProfilesMap={demoProfilesMap}
+        demoSpaces={demoState.spaces}
+        demoCollectionsBySpace={demoState.collectionsBySpace}
+        demoMembersBySpace={demoState.membersBySpace}
+        friends={demoState.friends}
+        friendRequests={demoState.friendRequests}
+        memberships={visibleMemberships}
+        members={members}
+        activeSpace={activeSpace}
+        allCollections={collections}
+        canShareActiveSpace={userRole === 'owner' && activeSpace?.visibility !== 'private'}
+        nodes={Object.values(demoState.nodesBySpace).flat()}
+        messages={Object.values(demoState.messagesByNode).flat()}
+        decisions={Object.values(demoState.decisionsByNode).flat()}
+        onClose={() => setProfileModalTarget(null)}
+        onToggleFriend={handleDemoToggleFriend}
+        onSendFriendRequest={handleDemoSendFriendRequest}
+        onRespondFriendRequest={handleDemoRespondFriendRequest}
+        onCancelFriendRequest={handleDemoCancelFriendRequest}
+        onRemoveFriend={(uid) =>
+          setDemoState((prev) => ({
+            ...prev,
+            friends: prev.friends.filter((f) => f.uid !== uid),
+          }))
+        }
+        onShareActiveSpace={(target, role) => {
+          const existing = demoState.friends.find((f) => f.uid === target.uid);
+          membersDemoAdapter.onShareToFriend(
+            existing || {
+              uid: target.uid,
+              username: target.username || '',
+              displayName: target.displayName,
+              photoUrl: target.photoUrl || '',
+              addedAt: Timestamp.now(),
+            },
+            role
+          );
+        }}
+        onSwitchProfile={(nextTarget) => setProfileModalTarget(nextTarget)}
+        onOpenNode={handleJumpToNode}
+        onSelectSpace={(spaceId, collectionId) => {
+          setActiveSpaceId(spaceId);
+          setSelectedCollectionId(collectionId || 'all');
+          setSelectedNodeId(demoState.nodesBySpace[spaceId]?.[0]?.id || '');
+          setFocusedShareNodeId(null);
+          setSection('workspace');
+          setWorkspaceView('folder');
+        }}
       />
     </div>
+    </PrivateShareNotifyProvider>
   );
 }

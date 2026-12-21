@@ -1,7 +1,59 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Loader2, Lock, Users, X } from 'lucide-react';
+import { Check, FileText, Folder, Globe, Loader2, Lock, X } from 'lucide-react';
 import { lookupInvite } from '../services/wishloopService';
-import type { SpaceInvite, SpaceVisibility } from '../types/wishloop';
+import type {
+  CollectionItem,
+  CollectionKind,
+  SpaceInvite,
+  SpaceVisibility,
+} from '../types/wishloop';
+import type { ShareablePerson } from './VisibilityControl';
+import { getParentPathConstraint } from '../utils/visibility';
+
+const VISIBILITY_OPTIONS: {
+  id: 'private' | 'public';
+  label: string;
+  hint: string;
+  icon: typeof Lock;
+}[] = [
+  { id: 'private', label: 'Private', hint: 'Only you (or selected people)', icon: Lock },
+  { id: 'public', label: 'Public', hint: 'Public showcase', icon: Globe },
+];
+
+function VisibilitySelector({
+  value,
+  onChange,
+}: {
+  value: SpaceVisibility;
+  onChange: (next: SpaceVisibility) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {VISIBILITY_OPTIONS.map((opt) => {
+        const Icon = opt.icon;
+        const active = opt.id === 'public' ? value === 'public' : value !== 'public';
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            title={opt.hint}
+            aria-label={`${opt.label} (${opt.hint})`}
+            aria-pressed={active}
+            onClick={() => onChange(opt.id)}
+            className={`flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+              active
+                ? 'border-[#FF2469] bg-rose-50/70 text-[#E11D58] dark:bg-[#FF2469]/15 dark:text-[#FF4081]'
+                : 'border-zinc-200 dark:border-white/15 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/5'
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5 shrink-0" />
+            <span>{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export function CreateSpaceModal({
   open,
@@ -14,7 +66,7 @@ export function CreateSpaceModal({
 }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [visibility, setVisibility] = useState<SpaceVisibility>('shared');
+  const [visibility, setVisibility] = useState<SpaceVisibility>('private');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -74,44 +126,13 @@ export function CreateSpaceModal({
               maxLength={400}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="What decisions or links live here?"
+              placeholder="Short summary..."
               className="w-full px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0D0D10] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#FF2469]/30 focus:border-[#FF2469]"
             />
           </div>
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Visibility</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setVisibility('shared')}
-                className={`flex items-center gap-2 px-3 py-2.5 text-xs font-medium rounded-lg border text-left cursor-pointer transition-colors ${
-                  visibility === 'shared'
-                    ? 'border-[#FF2469] bg-rose-50/70 text-[#E11D58] dark:bg-[#FF2469]/15 dark:text-[#FF4081]'
-                    : 'border-zinc-200 dark:border-white/15 text-zinc-700 dark:text-zinc-300'
-                }`}
-              >
-                <Users className="w-4 h-4 shrink-0" />
-                <div>
-                  <div>Shared Space</div>
-                  <div className="text-[11px] font-normal opacity-75">Invite collaborators</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setVisibility('private')}
-                className={`flex items-center gap-2 px-3 py-2.5 text-xs font-medium rounded-lg border text-left cursor-pointer transition-colors ${
-                  visibility === 'private'
-                    ? 'border-[#FF2469] bg-rose-50/70 text-[#E11D58] dark:bg-[#FF2469]/15 dark:text-[#FF4081]'
-                    : 'border-zinc-200 dark:border-white/15 text-zinc-700 dark:text-zinc-300'
-                }`}
-              >
-                <Lock className="w-4 h-4 shrink-0" />
-                <div>
-                  <div>Private Space</div>
-                  <div className="text-[11px] font-normal opacity-75">Only visible to you</div>
-                </div>
-              </button>
-            </div>
+            <VisibilitySelector value={visibility} onChange={setVisibility} />
           </div>
           {error && <p className="text-xs text-rose-600 dark:text-rose-400">{error}</p>}
           <div className="flex justify-end gap-2 pt-2">
@@ -128,7 +149,7 @@ export function CreateSpaceModal({
               className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer"
             >
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Create Space
+              Create
             </button>
           </div>
         </form>
@@ -141,49 +162,119 @@ export function CreateCollectionModal({
   open,
   onClose,
   onCreate,
+  collections = [],
+  defaultParentId = '',
+  defaultKind = 'folder',
+  defaultVisibility = 'private',
+  spaceVisibility = 'private',
+  spaceName = 'Space',
+  availableUsers = [],
 }: {
   open: boolean;
   onClose: () => void;
-  onCreate: (payload: { title: string; occasion: string; description: string }) => Promise<void>;
+  onCreate: (payload: {
+    title: string;
+    occasion: string;
+    description: string;
+    visibility: SpaceVisibility;
+    parentId?: string;
+    kind?: CollectionKind;
+    sharedWithUids?: string[];
+    widenParents?: boolean;
+  }) => Promise<void>;
+  collections?: CollectionItem[];
+  defaultParentId?: string;
+  defaultKind?: CollectionKind;
+  defaultVisibility?: SpaceVisibility;
+  spaceVisibility?: SpaceVisibility;
+  spaceName?: string;
+  availableUsers?: ShareablePerson[];
 }) {
   const [title, setTitle] = useState('');
   const [occasion, setOccasion] = useState('');
   const [description, setDescription] = useState('');
+  const [visibility, setVisibility] = useState<SpaceVisibility>(defaultVisibility);
+  const [kind, setKind] = useState<CollectionKind>(defaultKind);
+  const [parentId, setParentId] = useState<string>(defaultParentId);
+  const [sharedWithUids, setSharedWithUids] = useState<string[]>([]);
+  const [widenParents, setWidenParents] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!open) return;
+    setKind(defaultKind);
+    setParentId(defaultParentId);
+    setVisibility(defaultVisibility);
+    setSharedWithUids([]);
+    setWidenParents(true);
+    setError('');
+  }, [open, defaultKind, defaultParentId, defaultVisibility]);
+
   if (!open) return null;
+
+  const parentConstraint = getParentPathConstraint(
+    spaceVisibility,
+    collections,
+    parentId,
+    visibility,
+    visibility === 'shared' ? sharedWithUids : [],
+    spaceName
+  );
+
+  const folderOptions = collections.filter((c) => c.kind !== 'page');
+
+  const toggleUser = (uid: string) => {
+    setSharedWithUids((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      setError('Collection title is required.');
+      setError(`${kind === 'page' ? 'Page' : 'Folder'} name is required.`);
       return;
     }
     setSaving(true);
     setError('');
+    const finalVis: SpaceVisibility =
+      visibility === 'public'
+        ? 'public'
+        : sharedWithUids.length > 0
+        ? 'shared'
+        : 'private';
     try {
       await onCreate({
         title: title.trim(),
         occasion: occasion.trim(),
         description: description.trim(),
+        visibility: finalVis,
+        parentId,
+        kind,
+        sharedWithUids: finalVis === 'shared' ? sharedWithUids : [],
+        widenParents: parentConstraint.needsWiden ? widenParents : false,
       });
       setTitle('');
       setOccasion('');
       setDescription('');
+      setVisibility(defaultVisibility);
+      setSharedWithUids([]);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create collection.');
+      setError(err instanceof Error ? err.message : 'Could not create folder.');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-md bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/15 rounded-2xl shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4 overflow-y-auto">
+      <div className="w-full max-w-md bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/15 rounded-2xl shadow-2xl my-auto">
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-white/10">
-          <h2 className="text-base font-semibold text-zinc-900 dark:text-white">New Collection</h2>
+          <h2 className="text-base font-semibold text-zinc-900 dark:text-white">
+            New {kind === 'page' ? 'Page' : 'Folder'}
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -193,10 +284,38 @@ export function CreateCollectionModal({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto saasto-scrollbar">
+          {/* Folder vs Page Type */}
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: 'folder' as const, label: 'Folder', icon: Folder },
+                { id: 'page' as const, label: 'Page', icon: FileText },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = kind === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setKind(item.id)}
+                  className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[#FF2469] bg-rose-50/70 text-[#E11D58] dark:bg-[#FF2469]/15 dark:text-[#FF4081]'
+                      : 'border-zinc-200 dark:border-white/15 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              Collection Name *
+              {kind === 'page' ? 'Page Name *' : 'Folder Name *'}
             </label>
             <input
               type="text"
@@ -204,33 +323,150 @@ export function CreateCollectionModal({
               maxLength={100}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Lighting, Anniversary Dinner, Desk Gear"
+              placeholder={kind === 'page' ? 'e.g., Desk Specs, Shortlist Notes' : 'e.g., Lighting, Desk Gear'}
               className="w-full px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0D0D10] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#FF2469]/30 focus:border-[#FF2469]"
             />
           </div>
+
+          {folderOptions.length > 0 && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Inside Folder
+              </label>
+              <select
+                value={parentId}
+                onChange={(e) => setParentId(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0D0D10] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#FF2469]/30 focus:border-[#FF2469]"
+              >
+                <option value="">Space Root (Top level)</option>
+                {folderOptions.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              Occasion or Category (optional)
+              Occasion
             </label>
             <input
               type="text"
               maxLength={80}
               value={occasion}
               onChange={(e) => setOccasion(e.target.value)}
-              placeholder="e.g., Housewarming, Summer Trip"
+              placeholder="Optional tag"
               className="w-full px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0D0D10] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#FF2469]/30 focus:border-[#FF2469]"
             />
           </div>
+
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              Description
+              Visibility
+            </label>
+            <VisibilitySelector
+              value={visibility}
+              onChange={(next) => {
+                setVisibility(next);
+                if (next === 'public') setSharedWithUids([]);
+              }}
+            />
+            {visibility === 'public' && (
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                One-side public showcase — visible on your public profile without selecting users.
+              </p>
+            )}
+            {parentConstraint.needsWiden && (
+              <button
+                type="button"
+                onClick={() => setWidenParents((v) => !v)}
+                aria-pressed={widenParents}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-[11px] transition-colors cursor-pointer ${
+                  widenParents
+                    ? 'border-[#FF2469]/50 bg-rose-50/70 dark:bg-[#FF2469]/12 text-zinc-900 dark:text-white'
+                    : 'border-zinc-200 dark:border-white/12 text-zinc-500 dark:text-zinc-400'
+                }`}
+              >
+                <span className="truncate">
+                  Make parent path ({parentConstraint.blockedLabel || 'parent'}) {visibility} too
+                </span>
+                <span
+                  className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                    widenParents
+                      ? 'bg-[#FF2469] border-[#FF2469] text-white'
+                      : 'border-zinc-300 dark:border-white/20'
+                  }`}
+                >
+                  {widenParents && <Check className="w-2.5 h-2.5" />}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {visibility !== 'public' && availableUsers.length > 0 && (
+            <div className="space-y-1.5 p-3 rounded-xl border border-zinc-200/80 dark:border-white/10 bg-zinc-50/70 dark:bg-[#0D0D10]">
+              <div className="flex items-center justify-between text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
+                <span>
+                  {sharedWithUids.length === 0
+                    ? 'Optionally send privately to people'
+                    : `Sending privately to ${sharedWithUids.length} ${sharedWithUids.length === 1 ? 'person' : 'people'}`}
+                </span>
+                {sharedWithUids.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSharedWithUids([])}
+                    className="text-[#E11D58] hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div className="max-h-32 overflow-y-auto saasto-scrollbar space-y-1 pt-1">
+                {availableUsers.map((person) => {
+                  const checked = sharedWithUids.includes(person.uid);
+                  return (
+                    <button
+                      key={person.uid}
+                      type="button"
+                      onClick={() => toggleUser(person.uid)}
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                        checked
+                          ? 'bg-rose-50/80 dark:bg-[#FF2469]/15 text-zinc-900 dark:text-white'
+                          : 'hover:bg-white dark:hover:bg-white/5 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {person.displayName}
+                        {person.username ? ` (@${person.username})` : ''}
+                      </span>
+                      <span
+                        className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                          checked
+                            ? 'bg-[#FF2469] border-[#FF2469] text-white'
+                            : 'border-zinc-300 dark:border-white/20'
+                        }`}
+                      >
+                        {checked && <Check className="w-2.5 h-2.5" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              Notes
             </label>
             <input
               type="text"
               maxLength={300}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Brief notes for this group of items"
+              placeholder="Optional note"
               className="w-full px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0D0D10] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#FF2469]/30 focus:border-[#FF2469]"
             />
           </div>
@@ -249,7 +485,7 @@ export function CreateCollectionModal({
               className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] disabled:opacity-50 inline-flex items-center gap-2 cursor-pointer"
             >
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Create Collection
+              Create
             </button>
           </div>
         </form>

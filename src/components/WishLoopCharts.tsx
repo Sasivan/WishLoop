@@ -25,10 +25,10 @@ const BRANCH_ACTIVITY_DATA = [
 ];
 
 const PRICE_COMPARE_DATA = [
-  { name: 'Leap V2', price: 1299, status: 'Input requested', fill: '#F59E0B' },
-  { name: 'Aeron Base', price: 1445, status: 'Shortlisted', fill: '#FF2469' },
-  { name: 'Aeron Size B', price: 1520, status: 'Selected', fill: '#10B981' },
-  { name: 'ErgoChair Pro', price: 499, status: 'Rejected', fill: '#71717A' },
+  { name: 'Leap V2', price: 107900, status: 'Input requested', fill: '#F59E0B' },
+  { name: 'Aeron Base', price: 119900, status: 'Shortlisted', fill: '#FF2469' },
+  { name: 'Aeron Size B', price: 125900, status: 'Selected', fill: '#10B981' },
+  { name: 'ErgoChair Pro', price: 41500, status: 'Rejected', fill: '#71717A' },
 ];
 
 const DECISION_FUNNEL_DATA = [
@@ -129,10 +129,10 @@ export function PriceCompareChart({ theme }: ChartThemeProps) {
             tick={{ fill: c.axis, fontSize: 11 }}
             axisLine={false}
             tickLine={false}
-            tickFormatter={(v: number) => `$${v}`}
+            tickFormatter={(v: number) => `₹${v.toLocaleString('en-IN')}`}
           />
           <Tooltip
-            formatter={(value) => [`$${Number(value ?? 0).toLocaleString()} USD`, 'Price']}
+            formatter={(value) => [`₹${Number(value ?? 0).toLocaleString('en-IN')} INR`, 'Price']}
             contentStyle={{
               backgroundColor: c.tooltipBg,
               borderColor: c.tooltipBorder,

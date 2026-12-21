@@ -3,16 +3,20 @@ import type {
   BranchMessage,
   CollectionItem,
   DecisionEvent,
+  FriendRecord,
+  FriendRequest,
   LoopNode,
   MemberRole,
   Space,
   SpaceInvite,
   SpaceMember,
   UserMembership,
+  UsernameRecord,
 } from '../types/wishloop';
 
 export interface DemoPersona {
   uid: string;
+  username: string;
   displayName: string;
   email: string;
   role: MemberRole;
@@ -27,26 +31,156 @@ export interface DemoState {
   messagesByNode: Record<string, BranchMessage[]>;
   decisionsByNode: Record<string, DecisionEvent[]>;
   invitesBySpace: Record<string, SpaceInvite[]>;
+  friends: FriendRecord[];
+  friendRequests: FriendRequest[];
 }
 
 export const DEMO_PERSONAS: DemoPersona[] = [
   {
     uid: 'demo_maya',
+    username: 'maya_lin',
     displayName: 'Maya Lin',
     email: 'maya@studio.demo',
     role: 'owner',
   },
   {
     uid: 'demo_liam',
+    username: 'liam_patel',
     displayName: 'Liam Patel',
     email: 'liam@studio.demo',
     role: 'editor',
   },
   {
     uid: 'demo_noah',
+    username: 'noah_brooks',
     displayName: 'Noah Brooks',
     email: 'noah@studio.demo',
     role: 'viewer',
+  },
+];
+
+export interface DemoDirectoryProfile {
+  uid: string;
+  username: string;
+  displayName: string;
+  photoUrl: string;
+  headline: string;
+  bio: string;
+  location: string;
+  website: string;
+}
+
+export const DEMO_USER_PROFILES: Record<string, DemoDirectoryProfile> = {
+  demo_maya: {
+    uid: 'demo_maya',
+    username: 'maya_lin',
+    displayName: 'Maya Lin',
+    photoUrl: '',
+    headline: 'Design Director · Studio Hardware & Interiors',
+    bio: 'Curating ergonomic seating, espresso gear, and modular desk equipment for the studio refresh.',
+    location: 'San Francisco, CA',
+    website: 'https://studio.example.com',
+  },
+  demo_liam: {
+    uid: 'demo_liam',
+    username: 'liam_patel',
+    displayName: 'Liam Patel',
+    photoUrl: '',
+    headline: 'Staff Engineer · Mechanical Input & Audio',
+    bio: 'Comparing tactile keyboard builds, travel bags, and quiet hardware for shared studio setups.',
+    location: 'Brooklyn, NY',
+    website: 'https://liampatel.example.com',
+  },
+  demo_noah: {
+    uid: 'demo_noah',
+    username: 'noah_brooks',
+    displayName: 'Noah Brooks',
+    photoUrl: '',
+    headline: 'Operations & Budget Reviewer',
+    bio: 'Reviewing studio procurement, warranties, and delivery schedules across Q1 teams.',
+    location: 'Austin, TX',
+    website: '',
+  },
+  demo_alex: {
+    uid: 'demo_alex',
+    username: 'alex_chen',
+    displayName: 'Alex Chen',
+    photoUrl: '',
+    headline: 'Industrial Designer',
+    bio: 'Exploring lighting fixtures, acoustic panels, and compact desktop workstations.',
+    location: 'Seattle, WA',
+    website: '',
+  },
+  demo_sara: {
+    uid: 'demo_sara',
+    username: 'sara_kim',
+    displayName: 'Sara Kim',
+    photoUrl: '',
+    headline: 'Product Researcher',
+    bio: 'Documenting side-by-side product benchmarks, durability notes, and team buy decisions.',
+    location: 'Toronto, ON',
+    website: '',
+  },
+  demo_elena: {
+    uid: 'demo_elena',
+    username: 'elena_ross',
+    displayName: 'Elena Ross',
+    photoUrl: '',
+    headline: 'Creative Producer',
+    bio: 'Organizing shoot travel kits, carry-on gear, and location equipment checklists.',
+    location: 'Los Angeles, CA',
+    website: '',
+  },
+};
+
+export const DEMO_DIRECTORY_USERS: UsernameRecord[] = [
+  {
+    usernameLower: 'maya_lin',
+    username: 'maya_lin',
+    uid: 'demo_maya',
+    displayName: 'Maya Lin',
+    photoUrl: '',
+    createdAt: null,
+  },
+  {
+    usernameLower: 'liam_patel',
+    username: 'liam_patel',
+    uid: 'demo_liam',
+    displayName: 'Liam Patel',
+    photoUrl: '',
+    createdAt: null,
+  },
+  {
+    usernameLower: 'noah_brooks',
+    username: 'noah_brooks',
+    uid: 'demo_noah',
+    displayName: 'Noah Brooks',
+    photoUrl: '',
+    createdAt: null,
+  },
+  {
+    usernameLower: 'alex_chen',
+    username: 'alex_chen',
+    uid: 'demo_alex',
+    displayName: 'Alex Chen',
+    photoUrl: '',
+    createdAt: null,
+  },
+  {
+    usernameLower: 'sara_kim',
+    username: 'sara_kim',
+    uid: 'demo_sara',
+    displayName: 'Sara Kim',
+    photoUrl: '',
+    createdAt: null,
+  },
+  {
+    usernameLower: 'elena_ross',
+    username: 'elena_ross',
+    uid: 'demo_elena',
+    displayName: 'Elena Ross',
+    photoUrl: '',
+    createdAt: null,
   },
 ];
 
@@ -57,10 +191,20 @@ function tsAgo(minutesAgo: number): Timestamp {
 export function createInitialDemoState(): DemoState {
   const spaceStudioId = 'demo_space_studio';
   const spacePersonalId = 'demo_space_personal';
+  const spacePublicId = 'demo_space_public';
 
   const colOfficeId = 'demo_col_office';
+  const colOfficeSeatingId = 'demo_col_office_seating';
+  const colOfficeSpecsId = 'demo_col_office_specs';
   const colKitchenId = 'demo_col_kitchen';
   const colAudioId = 'demo_col_audio';
+  const colPublicDeskId = 'demo_col_public_desk';
+  const colPublicPrivateDraftId = 'demo_col_public_draft';
+  const colRolePlayId = 'demo_col_roleplay';
+  const colRolePlayOwnerPageId = 'demo_col_roleplay_owner';
+  const colRolePlayEditorPageId = 'demo_col_roleplay_editor';
+  const colAudioNotesPageId = 'demo_col_audio_notes';
+  const colPublicGuidePageId = 'demo_col_public_guide';
 
   // Studio Space Nodes
   const aeronId = 'demo_node_aeron';
@@ -79,6 +223,17 @@ export function createInitialDemoState(): DemoState {
   // Personal Space Nodes
   const sennheiserId = 'demo_node_sennheiser';
   const sonyId = 'demo_node_sony';
+
+  // Public Showcase Nodes
+  const deskMatId = 'demo_node_deskmat';
+  const lightBarId = 'demo_node_lightbar';
+  const draftBudgetId = 'demo_node_private_draft';
+
+  // Role Play / Demo Guide Nodes
+  const rolePlayOwnerNodeId = 'demo_node_rp_owner';
+  const rolePlayEditorNodeId = 'demo_node_rp_editor';
+  const rolePlayViewerNodeId = 'demo_node_rp_viewer';
+  const coffeeScaleId = 'demo_node_coffee_scale';
 
   const spaces: Record<string, Space> = {
     [spaceStudioId]: {
@@ -102,6 +257,16 @@ export function createInitialDemoState(): DemoState {
       createdAt: tsAgo(2880),
       updatedAt: tsAgo(120),
     },
+    [spacePublicId]: {
+      id: spacePublicId,
+      name: 'Public Desk & Audio Showcase',
+      description: 'Curated public desk hardware and lighting picks visible on member profiles.',
+      visibility: 'public',
+      ownerId: 'demo_liam',
+      ownerName: 'Liam Patel',
+      createdAt: tsAgo(3600),
+      updatedAt: tsAgo(45),
+    },
   };
 
   const memberships: UserMembership[] = [
@@ -111,6 +276,13 @@ export function createInitialDemoState(): DemoState {
       visibility: 'shared',
       role: 'owner',
       joinedAt: tsAgo(4320),
+    },
+    {
+      spaceId: spacePublicId,
+      spaceName: 'Public Desk & Audio Showcase',
+      visibility: 'public',
+      role: 'editor',
+      joinedAt: tsAgo(3500),
     },
     {
       spaceId: spacePersonalId,
@@ -125,6 +297,7 @@ export function createInitialDemoState(): DemoState {
     [spaceStudioId]: [
       {
         uid: 'demo_maya',
+        username: 'maya_lin',
         displayName: 'Maya Lin',
         photoUrl: '',
         role: 'owner',
@@ -133,6 +306,7 @@ export function createInitialDemoState(): DemoState {
       },
       {
         uid: 'demo_liam',
+        username: 'liam_patel',
         displayName: 'Liam Patel',
         photoUrl: '',
         role: 'editor',
@@ -141,6 +315,7 @@ export function createInitialDemoState(): DemoState {
       },
       {
         uid: 'demo_noah',
+        username: 'noah_brooks',
         displayName: 'Noah Brooks',
         photoUrl: '',
         role: 'viewer',
@@ -151,11 +326,32 @@ export function createInitialDemoState(): DemoState {
     [spacePersonalId]: [
       {
         uid: 'demo_maya',
+        username: 'maya_lin',
         displayName: 'Maya Lin',
         photoUrl: '',
         role: 'owner',
         inviteCode: '',
         joinedAt: tsAgo(2880),
+      },
+    ],
+    [spacePublicId]: [
+      {
+        uid: 'demo_liam',
+        username: 'liam_patel',
+        displayName: 'Liam Patel',
+        photoUrl: '',
+        role: 'owner',
+        inviteCode: '',
+        joinedAt: tsAgo(3600),
+      },
+      {
+        uid: 'demo_maya',
+        username: 'maya_lin',
+        displayName: 'Maya Lin',
+        photoUrl: '',
+        role: 'editor',
+        inviteCode: 'friend_share',
+        joinedAt: tsAgo(3500),
       },
     ],
   };
@@ -168,9 +364,41 @@ export function createInitialDemoState(): DemoState {
         title: 'Home Office Refresh',
         occasion: 'Q1 Workspace',
         description: 'Ergonomic seating, mechanical input gear, and desk fit checks.',
+        visibility: 'shared',
+        parentId: '',
+        kind: 'folder',
+        sharedWithUids: ['demo_liam', 'demo_noah'],
         createdBy: 'demo_maya',
         createdAt: tsAgo(4300),
         updatedAt: tsAgo(30),
+      },
+      {
+        id: colOfficeSeatingId,
+        spaceId: spaceStudioId,
+        title: 'Ergonomic Seating',
+        occasion: 'Sub-folder',
+        description: 'Chair comparisons, lumbar posture specs, and caster upgrades.',
+        visibility: 'shared',
+        parentId: colOfficeId,
+        kind: 'folder',
+        sharedWithUids: ['demo_liam'],
+        createdBy: 'demo_maya',
+        createdAt: tsAgo(4150),
+        updatedAt: tsAgo(25),
+      },
+      {
+        id: colOfficeSpecsId,
+        spaceId: spaceStudioId,
+        title: 'Desk Clearance Notes',
+        occasion: 'Spec Sheet',
+        description: 'Measured oak apron heights and arm-rest clearance notes.',
+        visibility: 'public',
+        parentId: colOfficeId,
+        kind: 'page',
+        sharedWithUids: [],
+        createdBy: 'demo_liam',
+        createdAt: tsAgo(3800),
+        updatedAt: tsAgo(40),
       },
       {
         id: colKitchenId,
@@ -178,9 +406,58 @@ export function createInitialDemoState(): DemoState {
         title: 'Kitchen & Travel',
         occasion: 'Weekend Cabin',
         description: 'Pour-over coffee setup and carry-on luggage.',
+        visibility: 'shared',
+        parentId: '',
+        kind: 'folder',
+        sharedWithUids: ['demo_liam', 'demo_noah'],
         createdBy: 'demo_liam',
         createdAt: tsAgo(3600),
         updatedAt: tsAgo(90),
+      },
+      {
+        id: colRolePlayId,
+        spaceId: spaceStudioId,
+        title: 'Role Play & Demo Guide',
+        occasion: 'Sandbox Roles',
+        description:
+          'Interactive demo pages showing Owner (Maya), Editor (Liam), and Viewer (Noah) permissions across Home, Folders, Messages, Share, and Insights.',
+        visibility: 'shared',
+        parentId: '',
+        kind: 'folder',
+        sharedWithUids: ['demo_liam', 'demo_noah'],
+        createdBy: 'demo_maya',
+        createdAt: tsAgo(2200),
+        updatedAt: tsAgo(12),
+      },
+      {
+        id: colRolePlayOwnerPageId,
+        spaceId: spaceStudioId,
+        title: 'Owner & Admin Checklist',
+        occasion: 'Maya Lin · Owner',
+        description:
+          'Full access to create Spaces, change visibility (Private / Shared / Public), invite members, arrange Home cards, and finalize decisions.',
+        visibility: 'shared',
+        parentId: colRolePlayId,
+        kind: 'page',
+        sharedWithUids: ['demo_liam', 'demo_noah'],
+        createdBy: 'demo_maya',
+        createdAt: tsAgo(2100),
+        updatedAt: tsAgo(15),
+      },
+      {
+        id: colRolePlayEditorPageId,
+        spaceId: spaceStudioId,
+        title: 'Editor & Reviewer Flow',
+        occasion: 'Liam & Noah',
+        description:
+          'Editors add folders, links, and Home blocks; Viewers comment, react in Messages, and review decision comparisons safely.',
+        visibility: 'shared',
+        parentId: colRolePlayId,
+        kind: 'page',
+        sharedWithUids: ['demo_liam', 'demo_noah'],
+        createdBy: 'demo_liam',
+        createdAt: tsAgo(2050),
+        updatedAt: tsAgo(20),
       },
     ],
     [spacePersonalId]: [
@@ -190,9 +467,71 @@ export function createInitialDemoState(): DemoState {
         title: 'Desk Listening',
         occasion: 'Studio Setup',
         description: 'Open-back reference vs wireless ANC comparison.',
+        visibility: 'private',
+        parentId: '',
+        kind: 'folder',
+        sharedWithUids: [],
         createdBy: 'demo_maya',
         createdAt: tsAgo(2800),
         updatedAt: tsAgo(120),
+      },
+      {
+        id: colAudioNotesPageId,
+        spaceId: spacePersonalId,
+        title: 'Acoustic Testing Notes',
+        occasion: 'Listening Log',
+        description: 'Private impedance pairing, amp gain settings, and travel isolation scores.',
+        visibility: 'private',
+        parentId: colAudioId,
+        kind: 'page',
+        sharedWithUids: [],
+        createdBy: 'demo_maya',
+        createdAt: tsAgo(2600),
+        updatedAt: tsAgo(95),
+      },
+    ],
+    [spacePublicId]: [
+      {
+        id: colPublicDeskId,
+        spaceId: spacePublicId,
+        title: 'Desk & Input Gallery',
+        occasion: 'Public Picks',
+        description: 'Open hardware picks published for friends and visitors.',
+        visibility: 'public',
+        parentId: '',
+        kind: 'folder',
+        sharedWithUids: [],
+        createdBy: 'demo_liam',
+        createdAt: tsAgo(3550),
+        updatedAt: tsAgo(45),
+      },
+      {
+        id: colPublicGuidePageId,
+        spaceId: spacePublicId,
+        title: 'Setup Dimensions Guide',
+        occasion: 'Public Page',
+        description: 'Published desk mat sizing, monitor light angles, and cable routing guide.',
+        visibility: 'public',
+        parentId: colPublicDeskId,
+        kind: 'page',
+        sharedWithUids: [],
+        createdBy: 'demo_liam',
+        createdAt: tsAgo(3100),
+        updatedAt: tsAgo(60),
+      },
+      {
+        id: colPublicPrivateDraftId,
+        spaceId: spacePublicId,
+        title: 'Draft Price Targets',
+        occasion: 'Internal Only',
+        description: 'Private owner negotiation notes excluded from public showcase.',
+        visibility: 'private',
+        parentId: '',
+        kind: 'page',
+        sharedWithUids: [],
+        createdBy: 'demo_liam',
+        createdAt: tsAgo(2400),
+        updatedAt: tsAgo(200),
       },
     ],
   };
@@ -540,6 +879,141 @@ export function createInitialDemoState(): DemoState {
       createdAt: tsAgo(3000),
       updatedAt: tsAgo(900),
     },
+    {
+      id: coffeeScaleId,
+      spaceId: spaceStudioId,
+      collectionId: colKitchenId,
+      rootLoopId: kettleId,
+      parentId: kettleId,
+      depth: 1,
+      nodeType: 'variant',
+      title: 'Acaia Pearl S Coffee Scale',
+      url: 'https://acaia.co/products/pearl-s',
+      source: 'acaia.co',
+      imageUrl: '',
+      price: '195',
+      currency: 'USD',
+      notes: 'Pairs with pour-over flow rate mode beside the Stagg kettle.',
+      specs: { Accuracy: '0.1 g', Battery: 'USB-C 16 hrs', Finish: 'Matte Black' },
+      decisionStatus: 'shortlisted',
+      decisionReason: 'Matches kettle matte black finish and adds live pour-rate guide.',
+      decidedBy: 'demo_maya',
+      decidedByName: 'Maya Lin',
+      decidedAt: new Date(Date.now() - 420 * 60_000).toISOString(),
+      sharerId: 'demo_liam',
+      sharerName: 'Liam Patel',
+      messageCount: 1,
+      pendingRequestCount: 0,
+      needsResponseFrom: '',
+      reminderAt: '',
+      createdAt: tsAgo(2600),
+      updatedAt: tsAgo(420),
+    },
+    {
+      id: rolePlayOwnerNodeId,
+      spaceId: spaceStudioId,
+      collectionId: colRolePlayId,
+      rootLoopId: rolePlayOwnerNodeId,
+      parentId: '',
+      depth: 0,
+      nodeType: 'loop',
+      title: 'Role Play · Owner Controls (Maya Lin)',
+      url: 'https://studio.example.com/roles/owner',
+      source: 'Role Play Guide',
+      imageUrl: '',
+      price: '',
+      currency: 'USD',
+      notes: 'Switch to Maya Lin (Owner) to manage visibility, invite codes, channels, Home blocks, and final decisions.',
+      specs: {
+        Role: 'Owner',
+        EditHome: 'Yes',
+        ShareVisibility: 'Private / Shared / Public',
+        FinalizeItems: 'Yes',
+      },
+      decisionStatus: 'finalized',
+      decisionReason: 'Default owner role for workspace administration.',
+      decidedBy: 'demo_maya',
+      decidedByName: 'Maya Lin',
+      decidedAt: new Date(Date.now() - 300 * 60_000).toISOString(),
+      sharerId: 'demo_maya',
+      sharerName: 'Maya Lin',
+      messageCount: 1,
+      pendingRequestCount: 0,
+      needsResponseFrom: '',
+      reminderAt: '',
+      createdAt: tsAgo(2150),
+      updatedAt: tsAgo(18),
+    },
+    {
+      id: rolePlayEditorNodeId,
+      spaceId: spaceStudioId,
+      collectionId: colRolePlayId,
+      rootLoopId: rolePlayOwnerNodeId,
+      parentId: rolePlayOwnerNodeId,
+      depth: 1,
+      nodeType: 'subtopic',
+      title: 'Role Play · Editor Workflow (Liam Patel)',
+      url: 'https://studio.example.com/roles/editor',
+      source: 'Role Play Guide',
+      imageUrl: '',
+      price: '',
+      currency: 'USD',
+      notes: 'Switch to Liam Patel (Editor) to create folders, pages, Home layouts, comparisons, and channel posts.',
+      specs: {
+        Role: 'Editor',
+        EditHome: 'Yes',
+        ManageFolders: 'Yes',
+        DeleteSpace: 'No',
+      },
+      decisionStatus: 'selected',
+      decisionReason: 'Recommended collaborator role for active teammates.',
+      decidedBy: 'demo_maya',
+      decidedByName: 'Maya Lin',
+      decidedAt: new Date(Date.now() - 260 * 60_000).toISOString(),
+      sharerId: 'demo_liam',
+      sharerName: 'Liam Patel',
+      messageCount: 1,
+      pendingRequestCount: 0,
+      needsResponseFrom: '',
+      reminderAt: '',
+      createdAt: tsAgo(2100),
+      updatedAt: tsAgo(26),
+    },
+    {
+      id: rolePlayViewerNodeId,
+      spaceId: spaceStudioId,
+      collectionId: colRolePlayId,
+      rootLoopId: rolePlayOwnerNodeId,
+      parentId: rolePlayOwnerNodeId,
+      depth: 1,
+      nodeType: 'subtopic',
+      title: 'Role Play · Viewer Review Mode (Noah Brooks)',
+      url: 'https://studio.example.com/roles/viewer',
+      source: 'Role Play Guide',
+      imageUrl: '',
+      price: '',
+      currency: 'USD',
+      notes: 'Switch to Noah Brooks (Viewer) to inspect read-only Home boards, compare prices, and reply in Messages.',
+      specs: {
+        Role: 'Viewer',
+        EditHome: 'Read-only',
+        PostMessages: 'Yes',
+        BudgetReview: 'Yes',
+      },
+      decisionStatus: 'shortlisted',
+      decisionReason: 'Ideal for stakeholders reviewing options without accidental edits.',
+      decidedBy: 'demo_noah',
+      decidedByName: 'Noah Brooks',
+      decidedAt: new Date(Date.now() - 200 * 60_000).toISOString(),
+      sharerId: 'demo_noah',
+      sharerName: 'Noah Brooks',
+      messageCount: 1,
+      pendingRequestCount: 0,
+      needsResponseFrom: '',
+      reminderAt: '',
+      createdAt: tsAgo(2050),
+      updatedAt: tsAgo(32),
+    },
   ];
 
   const personalNodes: LoopNode[] = [
@@ -610,6 +1084,99 @@ export function createInitialDemoState(): DemoState {
       reminderAt: '',
       createdAt: tsAgo(2500),
       updatedAt: tsAgo(120),
+    },
+  ];
+
+  const publicNodes: LoopNode[] = [
+    {
+      id: deskMatId,
+      spaceId: spacePublicId,
+      collectionId: colPublicDeskId,
+      rootLoopId: deskMatId,
+      parentId: '',
+      depth: 0,
+      nodeType: 'loop',
+      title: 'Grovemade Merino Wool Felt Desk Pad',
+      url: 'https://grovemade.com',
+      source: 'grovemade.com',
+      imageUrl: '',
+      price: '90',
+      currency: 'USD',
+      notes: 'Minimal warm charcoal felt surface for quiet mouse and keyboard acoustics.',
+      specs: { Size: 'Medium 38 x 11.5 in', Material: 'Virgin Merino Wool' },
+      decisionStatus: 'finalized',
+      decisionReason: 'Clean daily desk foundation matched with aluminum keyboard.',
+      decidedBy: 'demo_liam',
+      decidedByName: 'Liam Patel',
+      decidedAt: new Date(Date.now() - 360 * 60_000).toISOString(),
+      sharerId: 'demo_liam',
+      sharerName: 'Liam Patel',
+      messageCount: 1,
+      pendingRequestCount: 0,
+      needsResponseFrom: '',
+      reminderAt: '',
+      createdAt: tsAgo(3200),
+      updatedAt: tsAgo(360),
+    },
+    {
+      id: lightBarId,
+      spaceId: spacePublicId,
+      collectionId: colPublicDeskId,
+      rootLoopId: deskMatId,
+      parentId: deskMatId,
+      depth: 1,
+      nodeType: 'alternative',
+      title: 'BenQ ScreenBar Halo Monitor Light',
+      url: 'https://www.benq.com',
+      source: 'benq.com',
+      imageUrl: '',
+      price: '169',
+      currency: 'USD',
+      notes: 'Asymmetric optics avoid display glare with wireless puck dimmer.',
+      specs: { CRI: '95+', Dimmer: 'Wireless Rotary Puck' },
+      decisionStatus: 'shortlisted',
+      decisionReason: 'Best glare-free lighting above dual studio monitors.',
+      decidedBy: 'demo_maya',
+      decidedByName: 'Maya Lin',
+      decidedAt: new Date(Date.now() - 180 * 60_000).toISOString(),
+      sharerId: 'demo_maya',
+      sharerName: 'Maya Lin',
+      messageCount: 1,
+      pendingRequestCount: 0,
+      needsResponseFrom: '',
+      reminderAt: '',
+      createdAt: tsAgo(2900),
+      updatedAt: tsAgo(180),
+    },
+    {
+      id: draftBudgetId,
+      spaceId: spacePublicId,
+      collectionId: colPublicPrivateDraftId,
+      rootLoopId: draftBudgetId,
+      parentId: '',
+      depth: 0,
+      nodeType: 'loop',
+      title: 'Internal Vendor Discount Sheet (Confidential)',
+      url: '',
+      source: 'Internal draft',
+      imageUrl: '',
+      price: '0',
+      currency: 'USD',
+      notes: 'Private folder test node: must never appear on public profile showcase.',
+      specs: {},
+      decisionStatus: 'exploring',
+      decisionReason: '',
+      decidedBy: '',
+      decidedByName: '',
+      decidedAt: '',
+      sharerId: 'demo_liam',
+      sharerName: 'Liam Patel',
+      messageCount: 0,
+      pendingRequestCount: 0,
+      needsResponseFrom: '',
+      reminderAt: '',
+      createdAt: tsAgo(1800),
+      updatedAt: tsAgo(45),
     },
   ];
 
@@ -811,7 +1378,7 @@ export function createInitialDemoState(): DemoState {
         authorId: 'demo_liam',
         authorName: 'Liam Patel',
         authorPhoto: '',
-        body: 'Lower upfront price at $499, but two colleagues mentioned the seat foam flattens after year one.',
+        body: 'Lower upfront price at ₹41,500, but two colleagues mentioned the seat foam flattens after year one.',
         messageType: 'comment',
         replyToId: '',
         replyToAuthor: '',
@@ -1038,6 +1605,138 @@ export function createInitialDemoState(): DemoState {
         updatedAt: tsAgo(120),
       },
     ],
+    [coffeeScaleId]: [
+      {
+        id: 'demo_msg_scale_1',
+        spaceId: spaceStudioId,
+        nodeId: coffeeScaleId,
+        rootLoopId: kettleId,
+        authorId: 'demo_liam',
+        authorName: 'Liam Patel',
+        authorPhoto: '',
+        body: 'Flow-rate display makes morning pour-overs repeatable for everyone in the studio.',
+        messageType: 'comment',
+        replyToId: '',
+        replyToAuthor: '',
+        replyToExcerpt: '',
+        requestedFromId: '',
+        requestedFromName: '',
+        resolved: true,
+        decisionSnapshot: '',
+        createdAt: tsAgo(420),
+        updatedAt: tsAgo(420),
+      },
+    ],
+    [rolePlayOwnerNodeId]: [
+      {
+        id: 'demo_msg_rp_owner_1',
+        spaceId: spaceStudioId,
+        nodeId: rolePlayOwnerNodeId,
+        rootLoopId: rolePlayOwnerNodeId,
+        authorId: 'demo_maya',
+        authorName: 'Maya Lin',
+        authorPhoto: '',
+        body: 'Tip: Use the persona switcher in the top bar to preview Owner, Editor, and Viewer permissions instantly across every view.',
+        messageType: 'comment',
+        replyToId: '',
+        replyToAuthor: '',
+        replyToExcerpt: '',
+        requestedFromId: '',
+        requestedFromName: '',
+        resolved: true,
+        decisionSnapshot: '',
+        createdAt: tsAgo(240),
+        updatedAt: tsAgo(240),
+      },
+    ],
+    [rolePlayEditorNodeId]: [
+      {
+        id: 'demo_msg_rp_editor_1',
+        spaceId: spaceStudioId,
+        nodeId: rolePlayEditorNodeId,
+        rootLoopId: rolePlayOwnerNodeId,
+        authorId: 'demo_liam',
+        authorName: 'Liam Patel',
+        authorPhoto: '',
+        body: 'As an Editor I can add Home cards, reorder layers, attach items in Messages, and maintain sub-folders.',
+        messageType: 'comment',
+        replyToId: '',
+        replyToAuthor: '',
+        replyToExcerpt: '',
+        requestedFromId: '',
+        requestedFromName: '',
+        resolved: true,
+        decisionSnapshot: '',
+        createdAt: tsAgo(190),
+        updatedAt: tsAgo(190),
+      },
+    ],
+    [rolePlayViewerNodeId]: [
+      {
+        id: 'demo_msg_rp_viewer_1',
+        spaceId: spaceStudioId,
+        nodeId: rolePlayViewerNodeId,
+        rootLoopId: rolePlayOwnerNodeId,
+        authorId: 'demo_noah',
+        authorName: 'Noah Brooks',
+        authorPhoto: '',
+        body: 'Viewer mode keeps Home layout safe while still letting stakeholders review comparisons, Insights, and Messages.',
+        messageType: 'comment',
+        replyToId: '',
+        replyToAuthor: '',
+        replyToExcerpt: '',
+        requestedFromId: '',
+        requestedFromName: '',
+        resolved: true,
+        decisionSnapshot: '',
+        createdAt: tsAgo(135),
+        updatedAt: tsAgo(135),
+      },
+    ],
+    [deskMatId]: [
+      {
+        id: 'demo_msg_deskmat_1',
+        spaceId: spacePublicId,
+        nodeId: deskMatId,
+        rootLoopId: deskMatId,
+        authorId: 'demo_liam',
+        authorName: 'Liam Patel',
+        authorPhoto: '',
+        body: 'Published the Medium charcoal felt pad to the Public Desk Showcase — zero shine under studio overhead lights.',
+        messageType: 'comment',
+        replyToId: '',
+        replyToAuthor: '',
+        replyToExcerpt: '',
+        requestedFromId: '',
+        requestedFromName: '',
+        resolved: true,
+        decisionSnapshot: '',
+        createdAt: tsAgo(360),
+        updatedAt: tsAgo(360),
+      },
+    ],
+    [lightBarId]: [
+      {
+        id: 'demo_msg_lightbar_1',
+        spaceId: spacePublicId,
+        nodeId: lightBarId,
+        rootLoopId: deskMatId,
+        authorId: 'demo_maya',
+        authorName: 'Maya Lin',
+        authorPhoto: '',
+        body: 'Wireless puck dimmer sits nicely right next to the Keychron Q2 Pro rotary knob.',
+        messageType: 'comment',
+        replyToId: '',
+        replyToAuthor: '',
+        replyToExcerpt: '',
+        requestedFromId: '',
+        requestedFromName: '',
+        resolved: true,
+        decisionSnapshot: '',
+        createdAt: tsAgo(180),
+        updatedAt: tsAgo(180),
+      },
+    ],
   };
 
   const decisionsByNode: Record<string, DecisionEvent[]> = {
@@ -1139,6 +1838,48 @@ export function createInitialDemoState(): DemoState {
         createdAt: tsAgo(120),
       },
     ],
+    [coffeeScaleId]: [
+      {
+        id: 'demo_dec_scale_1',
+        spaceId: spaceStudioId,
+        nodeId: coffeeScaleId,
+        rootLoopId: kettleId,
+        fromStatus: 'exploring',
+        toStatus: 'shortlisted',
+        reason: 'Matches kettle matte black finish and adds live pour-rate guide.',
+        actorId: 'demo_maya',
+        actorName: 'Maya Lin',
+        createdAt: tsAgo(420),
+      },
+    ],
+    [rolePlayOwnerNodeId]: [
+      {
+        id: 'demo_dec_rp_owner_1',
+        spaceId: spaceStudioId,
+        nodeId: rolePlayOwnerNodeId,
+        rootLoopId: rolePlayOwnerNodeId,
+        fromStatus: 'exploring',
+        toStatus: 'finalized',
+        reason: 'Default owner role for workspace administration.',
+        actorId: 'demo_maya',
+        actorName: 'Maya Lin',
+        createdAt: tsAgo(300),
+      },
+    ],
+    [deskMatId]: [
+      {
+        id: 'demo_dec_deskmat_1',
+        spaceId: spacePublicId,
+        nodeId: deskMatId,
+        rootLoopId: deskMatId,
+        fromStatus: 'shortlisted',
+        toStatus: 'finalized',
+        reason: 'Clean daily desk foundation matched with aluminum keyboard.',
+        actorId: 'demo_liam',
+        actorName: 'Liam Patel',
+        createdAt: tsAgo(360),
+      },
+    ],
   };
 
   const invitesBySpace: Record<string, SpaceInvite[]> = {
@@ -1157,6 +1898,54 @@ export function createInitialDemoState(): DemoState {
     ],
   };
 
+  const friends: FriendRecord[] = [
+    {
+      uid: 'demo_liam',
+      username: 'liam_patel',
+      displayName: 'Liam Patel',
+      photoUrl: '',
+      addedAt: tsAgo(5000),
+    },
+    {
+      uid: 'demo_noah',
+      username: 'noah_brooks',
+      displayName: 'Noah Brooks',
+      photoUrl: '',
+      addedAt: tsAgo(4500),
+    },
+  ];
+
+  const friendRequests: FriendRequest[] = [
+    {
+      id: 'demo_alex__demo_maya',
+      fromUid: 'demo_alex',
+      fromUsername: 'alex_chen',
+      fromDisplayName: 'Alex Chen',
+      fromPhotoUrl: '',
+      toUid: 'demo_maya',
+      toUsername: 'maya_lin',
+      toDisplayName: 'Maya Lin',
+      toPhotoUrl: '',
+      status: 'pending',
+      createdAt: tsAgo(90),
+      updatedAt: tsAgo(90),
+    },
+    {
+      id: 'demo_maya__demo_sara',
+      fromUid: 'demo_maya',
+      fromUsername: 'maya_lin',
+      fromDisplayName: 'Maya Lin',
+      fromPhotoUrl: '',
+      toUid: 'demo_sara',
+      toUsername: 'sara_kim',
+      toDisplayName: 'Sara Kim',
+      toPhotoUrl: '',
+      status: 'pending',
+      createdAt: tsAgo(45),
+      updatedAt: tsAgo(45),
+    },
+  ];
+
   return {
     memberships,
     spaces,
@@ -1165,9 +1954,12 @@ export function createInitialDemoState(): DemoState {
     nodesBySpace: {
       [spaceStudioId]: studioNodes,
       [spacePersonalId]: personalNodes,
+      [spacePublicId]: publicNodes,
     },
     messagesByNode,
     decisionsByNode,
     invitesBySpace,
+    friends,
+    friendRequests,
   };
 }

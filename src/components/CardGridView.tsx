@@ -11,17 +11,29 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { CollectionItem, DecisionStatus, LoopNode } from '../types/wishloop';
+import type {
+  CollectionItem,
+  DecisionStatus,
+  LoopNode,
+  SpaceMember,
+} from '../types/wishloop';
+import type { AdvancedFilterState } from '../utils/filterEngine';
 import { formatPriceDisplay, sanitizeExternalHref } from '../utils/urlSafety';
 import { SmartImage } from './SmartImage';
 import { DecisionStatusLabel, NodeTypeLabel } from './StatusIndicator';
+import type { ProfileTarget } from './UserProfilePanel';
+import { NotionFilterButton } from './ui/AdvancedFilterBar';
 
 interface CardGridViewProps {
   nodes: LoopNode[];
   allNodes?: LoopNode[];
   collections: CollectionItem[];
+  members?: SpaceMember[];
+  filterState?: AdvancedFilterState;
+  onChangeFilterState?: (next: AdvancedFilterState) => void;
   selectedNodeId: string;
   onOpenNode: (nodeId: string) => void;
+  onOpenProfile?: (target: ProfileTarget) => void;
 }
 
 const STATUS_BAR_SEGMENTS: { status: DecisionStatus; colorClass: string; label: string }[] = [
@@ -37,8 +49,12 @@ export function CardGridView({
   nodes,
   allNodes,
   collections,
+  members = [],
+  filterState,
+  onChangeFilterState,
   selectedNodeId,
   onOpenNode,
+  onOpenProfile,
 }: CardGridViewProps) {
   const [layoutMode, setLayoutMode] = useState<'grouped' | 'flat'>('grouped');
   const [popupNodeId, setPopupNodeId] = useState<string | null>(null);
@@ -141,14 +157,6 @@ export function CardGridView({
     return parts.join(' › ');
   };
 
-  if (nodes.length === 0) {
-    return (
-      <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-10 text-center text-sm text-zinc-500 dark:text-zinc-400">
-        No shared cards match your current filter.
-      </div>
-    );
-  }
-
   const renderCard = (node: LoopNode, compactPath = true) => {
     const priceStr = formatPriceDisplay(node.price, node.currency);
     const col = node.collectionId ? collectionMap.get(node.collectionId) : undefined;
@@ -230,7 +238,25 @@ export function CardGridView({
 
           <div className="pt-3 border-t border-zinc-100 dark:border-white/10 flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="truncate">{node.sharerName}</span>
+              {onOpenProfile ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const mem = members.find((m) => m.uid === node.sharerId);
+                    onOpenProfile({
+                      uid: node.sharerId,
+                      displayName: node.sharerName,
+                      photoUrl: mem?.photoUrl,
+                    });
+                  }}
+                  className="truncate hover:text-[#E11D58] dark:hover:text-[#FF4081] hover:underline cursor-pointer"
+                >
+                  {node.sharerName}
+                </button>
+              ) : (
+                <span className="truncate">{node.sharerName}</span>
+              )}
               <span className="inline-flex items-center gap-1 font-mono tabular-nums shrink-0">
                 <MessageSquare className="w-3.5 h-3.5" />
                 {node.messageCount}
@@ -275,48 +301,63 @@ export function CardGridView({
 
   return (
     <div className="space-y-4">
-      {/* Toolbar: Layout Toggle + Count */}
+      {/* Compact Icon Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl px-4 py-2.5">
-        <div className="text-xs font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
+        <div className="flex items-center gap-2 text-xs font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
           <strong className="text-zinc-900 dark:text-white font-semibold">
             {loopGroups.length}
-          </strong>{' '}
-          loops ·{' '}
-          <strong className="text-zinc-900 dark:text-white font-semibold">
-            {nodes.length}
-          </strong>{' '}
-          cards · Click any card to inspect
+          </strong>
+          <span>/</span>
+          <span>{nodes.length}</span>
         </div>
 
-        <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-white/5 border border-zinc-200/70 dark:border-white/10">
-          <button
-            type="button"
-            onClick={() => setLayoutMode('grouped')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-              layoutMode === 'grouped'
-                ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
-                : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Grouped by Loop</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setLayoutMode('flat')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-              layoutMode === 'flat'
-                ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
-                : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span>All Cards</span>
-          </button>
+        <div className="flex items-center gap-2">
+          {filterState && onChangeFilterState && (
+            <NotionFilterButton
+              value={filterState}
+              onChange={onChangeFilterState}
+              members={members}
+              collections={collections}
+              align="right"
+            />
+          )}
+
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-white/5 border border-zinc-200/70 dark:border-white/10">
+            <button
+              type="button"
+              onClick={() => setLayoutMode('grouped')}
+              title="Grouped by Loop"
+              aria-label="Grouped by Loop"
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                layoutMode === 'grouped'
+                  ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayoutMode('flat')}
+              title="All Cards"
+              aria-label="All Cards"
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                layoutMode === 'flat'
+                  ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
-      {layoutMode === 'flat' ? (
+      {nodes.length === 0 ? (
+        <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
+          No matching cards.
+        </div>
+      ) : layoutMode === 'flat' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {nodes.map((node) => renderCard(node, true))}
         </div>
@@ -477,7 +518,27 @@ export function CardGridView({
                   <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
                     <span>{popupNode.source || 'Direct entry'}</span>
                     <span>·</span>
-                    <span>Shared by {popupNode.sharerName}</span>
+                    <span>
+                      Shared by{' '}
+                      {onOpenProfile ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const mem = members.find((m) => m.uid === popupNode.sharerId);
+                            onOpenProfile({
+                              uid: popupNode.sharerId,
+                              displayName: popupNode.sharerName,
+                              photoUrl: mem?.photoUrl,
+                            });
+                          }}
+                          className="font-medium text-zinc-700 dark:text-zinc-200 hover:text-[#E11D58] dark:hover:text-[#FF4081] hover:underline cursor-pointer"
+                        >
+                          {popupNode.sharerName}
+                        </button>
+                      ) : (
+                        popupNode.sharerName
+                      )}
+                    </span>
                     {popupNode.collectionId && collectionMap.get(popupNode.collectionId) && (
                       <>
                         <span>·</span>
@@ -504,7 +565,26 @@ export function CardGridView({
                   {popupNode.decisionReason && (
                     <div className="p-3 rounded-lg bg-zinc-50 dark:bg-[#121216] border border-zinc-200 dark:border-white/10 text-xs text-zinc-600 dark:text-zinc-300">
                       <span className="font-semibold text-zinc-900 dark:text-white">
-                        Decision note ({popupNode.decidedByName}):
+                        Decision note (
+                        {onOpenProfile && popupNode.decidedBy ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const mem = members.find((m) => m.uid === popupNode.decidedBy);
+                              onOpenProfile({
+                                uid: popupNode.decidedBy,
+                                displayName: popupNode.decidedByName,
+                                photoUrl: mem?.photoUrl,
+                              });
+                            }}
+                            className="hover:text-[#E11D58] hover:underline cursor-pointer"
+                          >
+                            {popupNode.decidedByName}
+                          </button>
+                        ) : (
+                          popupNode.decidedByName
+                        )}
+                        ):
                       </span>{' '}
                       {popupNode.decisionReason}
                     </div>

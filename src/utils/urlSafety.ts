@@ -13,6 +13,46 @@ export function isSafeHttpUrl(raw: string | undefined | null): boolean {
   }
 }
 
+export function isSafeMediaUrl(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/src/assets/')) return true;
+  if (
+    trimmed.startsWith('/api/media/') &&
+    /^\/api\/media\/med_[a-zA-Z0-9_-]{8,64}\.(png|jpg|jpeg|webp|gif|avif|mp4|webm|mp3|wav|ogg|m4a|pdf|txt)$/i.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
+  if (trimmed.startsWith('/api/proxy-image?')) return true;
+  return isSafeHttpUrl(trimmed);
+}
+
+export function isVideoMediaUrl(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  const clean = raw.trim().split(/[?#]/)[0].toLowerCase();
+  return clean.endsWith('.mp4') || clean.endsWith('.webm') || clean.endsWith('.mov');
+}
+
+export function isAudioMediaUrl(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  const clean = raw.trim().split(/[?#]/)[0].toLowerCase();
+  return (
+    clean.endsWith('.mp3') ||
+    clean.endsWith('.wav') ||
+    clean.endsWith('.ogg') ||
+    clean.endsWith('.m4a')
+  );
+}
+
+export function isDocumentMediaUrl(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  const clean = raw.trim().split(/[?#]/)[0].toLowerCase();
+  return clean.endsWith('.pdf') || clean.endsWith('.txt');
+}
+
 export function sanitizeExternalHref(raw: string | undefined | null): string {
   if (!raw) return '';
   const trimmed = raw.trim();
@@ -36,6 +76,21 @@ export function extractDomain(raw: string | undefined | null): string {
   } catch {
     return '';
   }
+}
+
+export function extractFirstHttpUrl(raw: string | undefined | null): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
+  if (urlMatch) {
+    return urlMatch[0].replace(/[),.;!?]+$/, '');
+  }
+  const bareMatch = trimmed.match(/^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s"'<>]*)?$/i);
+  if (bareMatch) {
+    return `https://${bareMatch[0]}`;
+  }
+  return trimmed;
 }
 
 export function formatPriceDisplay(price: string, currency: string): string {

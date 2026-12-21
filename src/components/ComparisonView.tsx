@@ -1,19 +1,35 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  BookmarkCheck,
   Check,
+  CheckCheck,
   ExternalLink,
   GitBranch,
+  IndianRupee,
   ListChecks,
   MessageSquare,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import type { DecisionStatus, LoopNode, MemberRole } from '../types/wishloop';
+import type {
+  CollectionItem,
+  DecisionStatus,
+  LoopNode,
+  MemberRole,
+  SpaceMember,
+} from '../types/wishloop';
+import {
+  EMPTY_FILTER_STATE,
+  type AdvancedFilterState,
+} from '../utils/filterEngine';
 import { formatPriceDisplay, sanitizeExternalHref } from '../utils/urlSafety';
 import { LiveComparisonPriceChart, parseNumericPrice } from './LiveWorkspaceCharts';
 import { SmartImage } from './SmartImage';
 import { DecisionStatusLabel, NodeTypeLabel } from './StatusIndicator';
+import type { ProfileTarget } from './UserProfilePanel';
+import { NotionFilterButton } from './ui/AdvancedFilterBar';
 import { CustomSelect } from './ui/CustomSelect';
 
 interface ComparisonViewProps {
@@ -23,9 +39,14 @@ interface ComparisonViewProps {
   selectedRootLoopId: string;
   userRole: MemberRole;
   theme: 'light' | 'dark';
+  members?: SpaceMember[];
+  collections?: CollectionItem[];
+  filterState?: AdvancedFilterState;
+  onChangeFilterState?: (next: AdvancedFilterState) => void;
   onSelectRootLoop: (loopId: string) => void;
   onOpenNode: (nodeId: string) => void;
   onQuickDecision: (node: LoopNode, toStatus: DecisionStatus) => Promise<void>;
+  onOpenProfile?: (target: ProfileTarget) => void;
 }
 
 export function ComparisonView({
@@ -35,9 +56,14 @@ export function ComparisonView({
   selectedRootLoopId,
   userRole,
   theme,
+  members = [],
+  collections = [],
+  filterState,
+  onChangeFilterState,
   onSelectRootLoop,
   onOpenNode,
   onQuickDecision,
+  onOpenProfile,
 }: ComparisonViewProps) {
   const canEdit = userRole === 'owner' || userRole === 'editor';
   const [compareMode, setCompareMode] = useState<'loop' | 'manual'>('loop');
@@ -108,6 +134,37 @@ export function ComparisonView({
     );
   };
 
+  const handleResetCompare = () => {
+    setCompareMode('loop');
+    setPickerQuery('');
+    setPickerOpen(false);
+    setSelectedIds(loopComparableItems.map((n) => n.id));
+    if (onChangeFilterState) {
+      onChangeFilterState(EMPTY_FILTER_STATE);
+    }
+    if (rootLoops[0] && selectedRootLoopId !== rootLoops[0].id) {
+      onSelectRootLoop(rootLoops[0].id);
+    }
+  };
+
+  const pricedSummary = useMemo(() => {
+    const priced = comparedItems
+      .map((item) => ({ id: item.id, val: parseNumericPrice(item.price) }))
+      .filter((x): x is { id: string; val: number } => x.val !== null);
+    if (priced.length < 2) return { lowestId: '', min: null as number | null, max: null as number | null };
+    let min = priced[0].val;
+    let max = priced[0].val;
+    let lowestId = priced[0].id;
+    for (const p of priced) {
+      if (p.val < min) {
+        min = p.val;
+        lowestId = p.id;
+      }
+      if (p.val > max) max = p.val;
+    }
+    return { lowestId, min, max };
+  }, [comparedItems]);
+
   if (rootLoops.length === 0 && allComparablePool.length === 0) {
     return (
       <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-10 text-center text-sm text-zinc-500 dark:text-zinc-400">
@@ -118,22 +175,24 @@ export function ComparisonView({
 
   return (
     <div className="space-y-4">
-      {/* Top Controls: Scope Switcher (Inside Loop vs Manual Any-Loop) + Loop Selector */}
-      <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
+      {/* Compact Icon-First Choice & Filter Control Bar */}
+      <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl px-4 py-3 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
             <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-white/5 border border-zinc-200/70 dark:border-white/10">
               <button
                 type="button"
                 onClick={() => setCompareMode('loop')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                title="Inside Loop"
+                aria-label="Compare inside Loop"
+                className={`inline-flex items-center gap-1.5 px-2.5 h-7 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                   compareMode === 'loop'
                     ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
                     : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                 }`}
               >
                 <GitBranch className="w-3.5 h-3.5" />
-                <span>Inside Loop</span>
+                <span>Loop</span>
               </button>
               <button
                 type="button"
@@ -141,31 +200,38 @@ export function ComparisonView({
                   setCompareMode('manual');
                   setPickerOpen(true);
                 }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                title="Manual pick across Loops"
+                aria-label="Manual pick across Loops"
+                className={`inline-flex items-center gap-1.5 px-2.5 h-7 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                   compareMode === 'manual'
                     ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
                     : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                 }`}
               >
                 <ListChecks className="w-3.5 h-3.5" />
-                <span>Manual Pick</span>
+                <span>Pick</span>
               </button>
             </div>
 
             <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
-              <strong className="text-zinc-900 dark:text-white font-semibold">
-                {comparedItems.length}
-              </strong>{' '}
-              {comparedItems.length === 1 ? 'option' : 'options'} selected
+              {comparedItems.length}/{allComparablePool.length}
             </span>
+
+            {pricedSummary.min !== null && pricedSummary.max !== null && (
+              <span className="hidden md:inline-flex items-center gap-1 font-mono text-[11px] text-zinc-500 dark:text-zinc-400 pl-2 border-l border-zinc-200 dark:border-white/10 tabular-nums">
+                ₹{pricedSummary.min.toLocaleString('en-IN')} – ₹
+                {pricedSummary.max.toLocaleString('en-IN')}
+              </span>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {compareMode === 'loop' && (
               <CustomSelect
                 ariaLabel="Select Loop to compare"
                 value={selectedRootLoopId}
                 align="right"
+                compact
                 icon={<GitBranch className="w-3.5 h-3.5" />}
                 options={rootLoops.map((loop) => ({
                   value: loop.id,
@@ -179,30 +245,52 @@ export function ComparisonView({
             <button
               type="button"
               onClick={() => setPickerOpen((o) => !o)}
-              className={`inline-flex items-center gap-1.5 px-3 h-9 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+              title="Choose items to compare"
+              aria-label="Choose items to compare"
+              aria-expanded={pickerOpen}
+              className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                 pickerOpen
                   ? 'border-[#FF2469] text-[#E11D58] dark:text-[#FF4081] bg-rose-50/70 dark:bg-[#FF2469]/15'
-                  : 'border-zinc-200 dark:border-white/15 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/10'
+                  : 'border-zinc-200/80 dark:border-white/12 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-white/10'
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>{pickerOpen ? 'Hide Picker' : 'Choose Items'}</span>
+            </button>
+
+            {filterState && onChangeFilterState && (
+              <NotionFilterButton
+                value={filterState}
+                onChange={onChangeFilterState}
+                members={members}
+                collections={collections}
+                align="right"
+              />
+            )}
+
+            <button
+              type="button"
+              onClick={handleResetCompare}
+              title="Reset comparison"
+              aria-label="Reset comparison"
+              className="w-7 h-7 rounded-lg border border-zinc-200/80 dark:border-white/12 flex items-center justify-center text-zinc-500 hover:text-[#E11D58] hover:border-[#FF2469]/40 hover:bg-rose-50/60 dark:text-zinc-400 dark:hover:text-[#FF4081] dark:hover:bg-[#FF2469]/15 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Interactive Manual Selection Drawer */}
+        {/* Compact Choice Picker */}
         {pickerOpen && (
-          <div className="pt-3 border-t border-zinc-200 dark:border-white/10 space-y-3">
+          <div className="pt-3 border-t border-zinc-200 dark:border-white/10 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               {compareMode === 'manual' ? (
-                <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <div className="relative flex-1 min-w-[180px] max-w-xs">
                   <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={pickerQuery}
                     onChange={(e) => setPickerQuery(e.target.value)}
-                    placeholder="Filter options across any Loop..."
+                    placeholder="Search options..."
                     className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-white/12 bg-zinc-50 dark:bg-[#0D0D11] text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#FF2469]/25 focus:border-[#FF2469]"
                   />
                   {pickerQuery && (
@@ -217,16 +305,18 @@ export function ComparisonView({
                   )}
                 </div>
               ) : (
-                <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Toggle individual branches inside this Loop:
+                <span className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500">
+                  {loopComparableItems.length} branches
                 </span>
               )}
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 {compareMode === 'manual' && (
                   <>
                     <button
                       type="button"
+                      title="Pick shortlisted & selected"
+                      aria-label="Pick shortlisted and selected"
                       onClick={() =>
                         setSelectedIds(
                           allComparablePool
@@ -238,12 +328,14 @@ export function ComparisonView({
                             .map((n) => n.id)
                         )
                       }
-                      className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-zinc-200 dark:border-white/12 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                      className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
                     >
-                      Shortlisted
+                      <BookmarkCheck className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
+                      title="Pick all priced options"
+                      aria-label="Pick all priced options"
                       onClick={() =>
                         setSelectedIds(
                           allComparablePool
@@ -251,27 +343,31 @@ export function ComparisonView({
                             .map((n) => n.id)
                         )
                       }
-                      className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-zinc-200 dark:border-white/12 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                      className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
                     >
-                      All Priced
+                      <IndianRupee className="w-3.5 h-3.5" />
                     </button>
                   </>
                 )}
                 {compareMode === 'loop' && (
                   <button
                     type="button"
+                    title="Select all in Loop"
+                    aria-label="Select all in Loop"
                     onClick={() => setSelectedIds(loopComparableItems.map((n) => n.id))}
-                    className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-zinc-200 dark:border-white/12 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                    className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
                   >
-                    Select All in Loop
+                    <CheckCheck className="w-3.5 h-3.5" />
                   </button>
                 )}
                 <button
                   type="button"
+                  title="Clear selection"
+                  aria-label="Clear selection"
                   onClick={() => setSelectedIds([])}
-                  className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-zinc-200 dark:border-white/12 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                  className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
                 >
-                  Clear
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -364,13 +460,8 @@ export function ComparisonView({
 
       {/* Side-by-Side Comparison Matrix */}
       {comparedItems.length === 0 ? (
-        <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-10 text-center space-y-2">
-          <div className="text-sm font-medium text-zinc-900 dark:text-white">
-            Select items above to compare side by side
-          </div>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Pick any combination of options inside one Loop or across different Loops.
-          </p>
+        <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
+          No options selected
         </div>
       ) : (
         <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl overflow-x-auto saasto-scrollbar">
@@ -400,11 +491,18 @@ export function ComparisonView({
                         </div>
                         <div className="flex items-center justify-between gap-2">
                           <NodeTypeLabel nodeType={item.nodeType} />
-                          {compareMode === 'manual' && rootLoop && rootLoop.id !== item.id && (
-                            <span className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate max-w-[110px]">
-                              {rootLoop.title}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {pricedSummary.lowestId === item.id && (
+                              <span className="font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                                Best price
+                              </span>
+                            )}
+                            {compareMode === 'manual' && rootLoop && rootLoop.id !== item.id && (
+                              <span className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate max-w-[110px]">
+                                {rootLoop.title}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <div className="text-sm font-semibold text-zinc-900 dark:text-white line-clamp-2">
                           {item.title}
@@ -473,6 +571,34 @@ export function ComparisonView({
                 ))}
               </tr>
               <tr>
+                <td className="p-4 font-medium text-zinc-500 dark:text-zinc-400">Shared by</td>
+                {comparedItems.map((item) => (
+                  <td
+                    key={item.id}
+                    className="p-4 border-l border-zinc-200 dark:border-white/10 text-zinc-700 dark:text-zinc-300"
+                  >
+                    {onOpenProfile ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const mem = members.find((m) => m.uid === item.sharerId);
+                          onOpenProfile({
+                            uid: item.sharerId,
+                            displayName: item.sharerName,
+                            photoUrl: mem?.photoUrl,
+                          });
+                        }}
+                        className="hover:text-[#E11D58] dark:hover:text-[#FF4081] hover:underline font-medium cursor-pointer"
+                      >
+                        {item.sharerName || 'Member'}
+                      </button>
+                    ) : (
+                      <span>{item.sharerName || '—'}</span>
+                    )}
+                  </td>
+                ))}
+              </tr>
+              <tr>
                 <td className="p-4 font-medium text-zinc-500 dark:text-zinc-400">Decision</td>
                 {comparedItems.map((item) => (
                   <td
@@ -481,7 +607,7 @@ export function ComparisonView({
                   >
                     <DecisionStatusLabel status={item.decisionStatus} />
                     {canEdit && (item.decisionStatus !== 'finalized' || userRole === 'owner') && (
-                      <div className="flex flex-wrap gap-1 pt-1">
+                      <div className="flex items-center gap-1 pt-1">
                         {(['shortlisted', 'selected', 'rejected', 'finalized'] as DecisionStatus[])
                           .filter((s) => s !== item.decisionStatus)
                           .map((s) => (
@@ -489,9 +615,11 @@ export function ComparisonView({
                               key={s}
                               type="button"
                               onClick={() => void onQuickDecision(item, s)}
-                              className="px-2 py-1 text-[11px] font-medium rounded border border-zinc-200 dark:border-white/15 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 capitalize cursor-pointer"
+                              title={s}
+                              aria-label={`Mark as ${s}`}
+                              className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/15 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
                             >
-                              {s === 'finalized' ? 'Finalize' : s.replace('ed', '')}
+                              <DecisionStatusLabel status={s} iconOnly />
                             </button>
                           ))}
                       </div>

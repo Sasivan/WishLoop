@@ -21,6 +21,8 @@ interface CustomSelectProps<T extends string = string> {
   align?: 'left' | 'right';
   size?: 'sm' | 'md';
   fullWidth?: boolean;
+  iconOnly?: boolean;
+  compact?: boolean;
   className?: string;
 }
 
@@ -43,6 +45,8 @@ export function CustomSelect<T extends string = string>({
   align = 'left',
   size = 'sm',
   fullWidth = false,
+  iconOnly = false,
+  compact = false,
   className = '',
 }: CustomSelectProps<T>) {
   const [open, setOpen] = useState(false);
@@ -135,6 +139,7 @@ export function CustomSelect<T extends string = string>({
                 ref={menuRef}
                 id={listboxId}
                 role="listbox"
+                data-portal-dropdown="true"
                 style={{
                   position: 'fixed',
                   top: pos.openUpward ? undefined : pos.top,
@@ -205,26 +210,41 @@ export function CustomSelect<T extends string = string>({
         aria-expanded={open}
         aria-controls={listboxId}
         onClick={() => setOpen((o) => !o)}
-        className={`group flex items-center justify-between gap-2 ${
-          fullWidth ? 'w-full' : 'min-w-[116px]'
-        } ${heightCls} font-medium rounded-lg border transition-colors cursor-pointer select-none whitespace-nowrap ${
-          open
-            ? 'border-[#FF2469] ring-2 ring-[#FF2469]/20 bg-white dark:bg-[#111115] text-zinc-900 dark:text-white'
-            : 'border-zinc-200 dark:border-white/12 bg-white dark:bg-[#0B0B0E] text-zinc-800 dark:text-zinc-200 hover:border-zinc-300 dark:hover:border-white/25 hover:bg-zinc-50/70 dark:hover:bg-[#121216]'
-        }`}
+        title={selected ? selected.label : ariaLabel}
+        className={
+          iconOnly
+            ? `w-7 h-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                open
+                  ? 'border-[#FF2469] text-[#E11D58] dark:text-[#FF4081] bg-rose-50/70 dark:bg-[#FF2469]/15'
+                  : 'border-zinc-200/80 dark:border-white/12 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-white/10'
+              }`
+            : `group flex items-center justify-between gap-1.5 ${
+                fullWidth ? 'w-full' : compact ? 'min-w-[80px]' : 'min-w-[116px]'
+              } ${heightCls} font-medium rounded-lg border transition-colors cursor-pointer select-none whitespace-nowrap ${
+                open
+                  ? 'border-[#FF2469] ring-2 ring-[#FF2469]/20 bg-white dark:bg-[#111115] text-zinc-900 dark:text-white'
+                  : 'border-zinc-200 dark:border-white/12 bg-white dark:bg-[#0B0B0E] text-zinc-800 dark:text-zinc-200 hover:border-zinc-300 dark:hover:border-white/25 hover:bg-zinc-50/70 dark:hover:bg-[#121216]'
+              }`
+        }
       >
-        <span className="inline-flex items-center gap-2 min-w-0 truncate">
-          {icon && <span className="text-zinc-400 dark:text-zinc-500 shrink-0">{icon}</span>}
-          {selected?.dotClass && (
-            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${selected.dotClass}`} />
-          )}
-          <span className="truncate">{selected ? selected.label : placeholder}</span>
-        </span>
-        <ChevronDown
-          className={`w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 shrink-0 transition-transform duration-150 ${
-            open ? 'rotate-180 text-[#FF2469]' : ''
-          }`}
-        />
+        {iconOnly ? (
+          icon || <ChevronDown className="w-3.5 h-3.5" />
+        ) : (
+          <>
+            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+              {icon && <span className="text-zinc-400 dark:text-zinc-500 shrink-0">{icon}</span>}
+              {selected?.dotClass && (
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${selected.dotClass}`} />
+              )}
+              <span className="truncate">{selected ? selected.label : placeholder}</span>
+            </span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 shrink-0 transition-transform duration-150 ${
+                open ? 'rotate-180 text-[#FF2469]' : ''
+              }`}
+            />
+          </>
+        )}
       </button>
       {menuPortal}
     </div>

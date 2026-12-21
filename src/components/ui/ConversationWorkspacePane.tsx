@@ -21,13 +21,20 @@ import type {
   MemberRole,
   MessageType,
   NodeType,
+  SiteMediaItem,
+  Space,
   SpaceMember,
+  SpaceVisibility,
 } from '../../types/wishloop';
 import type { AdvancedFilterState } from '../../utils/filterEngine';
+import { countActiveRules } from '../../utils/filterEngine';
 import { formatPriceDisplay } from '../../utils/urlSafety';
 import { DiscussionPane } from '../DiscussionPane';
 import { DecisionStatusLabel, NodeTypeLabel } from '../StatusIndicator';
-import { AdvancedFilterBar } from './AdvancedFilterBar';
+import type { ProfileTarget } from '../UserProfilePanel';
+import type { ShareablePerson } from '../VisibilityControl';
+import type { VisibilityOptions } from '../../utils/visibility';
+import { NotionFilterButton } from './AdvancedFilterBar';
 
 const BRANCH_WIDTH_STORAGE_KEY = 'wishloop_branch_panel_width';
 
@@ -35,7 +42,9 @@ interface ConversationWorkspacePaneProps {
   nodes: LoopNode[];
   filteredNodes: LoopNode[];
   rootLoops: LoopNode[];
+  space?: Space | null;
   collections: CollectionItem[];
+  shareablePeople?: ShareablePerson[];
   filterState: AdvancedFilterState;
   onChangeFilterState: (next: AdvancedFilterState) => void;
   selectedNode: LoopNode | null;
@@ -64,13 +73,24 @@ interface ConversationWorkspacePaneProps {
     }
   ) => Promise<void>;
   onResolveRequest: (node: LoopNode, messageId: string) => Promise<void>;
+  onChangeNodeVisibility?: (
+    nodeId: string,
+    visibility: SpaceVisibility,
+    sharedWithUids: string[],
+    options?: VisibilityOptions
+  ) => Promise<void> | void;
+  onUpdateNodeMedia?: (nodeId: string, mediaItems: SiteMediaItem[]) => Promise<void> | void;
+  onOpenProfile?: (target: ProfileTarget) => void;
+  onOpenShareTree?: (spaceId: string, nodeId: string) => void;
 }
 
 export function ConversationWorkspacePane({
   nodes,
   filteredNodes,
   rootLoops,
+  space,
   collections,
+  shareablePeople,
   filterState,
   onChangeFilterState,
   selectedNode,
@@ -90,6 +110,10 @@ export function ConversationWorkspacePane({
   onDecisionChange,
   onPostMessage,
   onResolveRequest,
+  onChangeNodeVisibility,
+  onUpdateNodeMedia,
+  onOpenProfile,
+  onOpenShareTree,
 }: ConversationWorkspacePaneProps) {
   const [branchQuery, setBranchQuery] = useState('');
   const [mobilePane, setMobilePane] = useState<'thread' | 'branches'>('thread');
@@ -193,7 +217,7 @@ export function ConversationWorkspacePane({
   };
 
   const queryTerm = branchQuery.trim().toLowerCase();
-  const hasFilterRules = filterState.rules.length > 0;
+  const hasFilterRules = countActiveRules(filterState) > 0;
 
   const matchingRootLoops = useMemo(() => {
     const nodeVisible = (n: LoopNode): boolean => {
@@ -304,6 +328,9 @@ export function ConversationWorkspacePane({
           messages={messages}
           decisions={decisions}
           members={members}
+          shareablePeople={shareablePeople}
+          space={space}
+          collections={collections}
           currentUserId={currentUserId}
           userRole={userRole}
           onSelectNode={(id) => onSelectNode(id)}
@@ -312,6 +339,10 @@ export function ConversationWorkspacePane({
           onDecisionChange={onDecisionChange}
           onPostMessage={onPostMessage}
           onResolveRequest={onResolveRequest}
+          onChangeNodeVisibility={onChangeNodeVisibility}
+          onUpdateNodeMedia={onUpdateNodeMedia}
+          onOpenProfile={onOpenProfile}
+          onOpenShareTree={onOpenShareTree}
         />
       ) : (
         <div className="h-full bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-12 flex flex-col items-center justify-center text-center space-y-4">
@@ -352,6 +383,14 @@ export function ConversationWorkspacePane({
         </div>
 
         <div className="flex items-center gap-1">
+          <NotionFilterButton
+            value={filterState}
+            onChange={onChangeFilterState}
+            members={members}
+            collections={collections}
+            align="right"
+          />
+
           <button
             type="button"
             onClick={() => setBranchesLeft((b) => !b)}
@@ -384,16 +423,16 @@ export function ConversationWorkspacePane({
         </div>
       </div>
 
-      {/* Branch Bar: Quick Search + Advanced Notion AND/OR Filter */}
-      <div className="px-3 py-2 border-b border-zinc-100 dark:border-white/8 space-y-2 shrink-0">
+      {/* Inline Branch Search */}
+      <div className="px-3 py-2 border-b border-zinc-100 dark:border-white/8 shrink-0">
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={branchQuery}
             onChange={(e) => setBranchQuery(e.target.value)}
-            placeholder="Filter branches..."
-            aria-label="Filter branches"
+            placeholder="Search branches..."
+            aria-label="Search branches"
             className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg border border-zinc-200/80 dark:border-white/10 bg-zinc-50 dark:bg-[#0E0E12] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-[#FF2469]/25 focus:border-[#FF2469]"
           />
           {branchQuery && (
@@ -407,14 +446,6 @@ export function ConversationWorkspacePane({
             </button>
           )}
         </div>
-
-        <AdvancedFilterBar
-          compact
-          value={filterState}
-          onChange={onChangeFilterState}
-          members={members}
-          collections={collections}
-        />
       </div>
 
       <div className="flex-1 overflow-y-auto saasto-scrollbar">
@@ -492,9 +523,9 @@ export function ConversationWorkspacePane({
               title="Drag to resize · Double-click to reset"
               onMouseDown={handleSplitDragStart}
               onDoubleClick={() => setBranchWidth(350)}
-              className="hidden lg:flex w-3 shrink-0 cursor-col-resize items-center justify-center group"
+              className="hidden lg:flex w-3 shrink-0 cursor-col-resize items-center justify-center group select-none"
             >
-              <span className="w-[2px] h-10 rounded-full bg-zinc-200 dark:bg-white/10 group-hover:bg-[#FF2469] transition-colors" />
+              <span className="w-[3px] h-12 rounded-full bg-zinc-200 dark:bg-white/10 group-hover:bg-[#FF2469] group-hover:scale-y-125 transition-all" />
             </div>
             {discussionBox}
           </>
@@ -508,9 +539,9 @@ export function ConversationWorkspacePane({
               title="Drag to resize · Double-click to reset"
               onMouseDown={handleSplitDragStart}
               onDoubleClick={() => setBranchWidth(350)}
-              className="hidden lg:flex w-3 shrink-0 cursor-col-resize items-center justify-center group"
+              className="hidden lg:flex w-3 shrink-0 cursor-col-resize items-center justify-center group select-none"
             >
-              <span className="w-[2px] h-10 rounded-full bg-zinc-200 dark:bg-white/10 group-hover:bg-[#FF2469] transition-colors" />
+              <span className="w-[3px] h-12 rounded-full bg-zinc-200 dark:bg-white/10 group-hover:bg-[#FF2469] group-hover:scale-y-125 transition-all" />
             </div>
             {branchesBox}
           </>

@@ -1,31 +1,38 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   BarChart3,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsDownUp,
   Folder,
   FolderOpen,
   FolderPlus,
   Globe,
-  LayoutGrid,
+  Home,
+  Inbox,
   ListTree,
   Lock,
   MessageSquare,
+  MessagesSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Search,
-  Share2,
   Table2,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import type {
   AppSection,
   CollectionItem,
+  CollectionKind,
   Space,
   UserMembership,
   WorkspaceView,
 } from '../../types/wishloop';
+import { resolveCollectionVisibility } from '../../utils/visibility';
 
 interface WorkspaceSidebarProps {
   collapsed: boolean;
@@ -44,15 +51,18 @@ interface WorkspaceSidebarProps {
   activeSpaceId: string;
   activeSpace: Space | null;
   collections: CollectionItem[];
+  collectionsBySpace?: Record<string, CollectionItem[]>;
   selectedCollectionId: string;
   totalNodesCount: number;
+  unsortedNodesCount?: number;
   canEdit: boolean;
   onSelectSpace: (spaceId: string) => void;
+  onExpandSpace?: (spaceId: string) => void;
   onSelectCollection: (collectionId: string) => void;
   onCreateSpace: () => void;
   onJoinSpace?: () => void;
-  onCreateCollection: () => void;
-  footerSlot: ReactNode;
+  onCreateCollection: (parentId?: string, defaultKind?: CollectionKind) => void;
+  footerSlot?: ReactNode;
 }
 
 const WORKSPACE_PAGES: {
@@ -60,9 +70,12 @@ const WORKSPACE_PAGES: {
   label: string;
   icon: typeof MessageSquare;
 }[] = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'messages', label: 'Messages', icon: MessagesSquare },
+  { id: 'folder', label: 'Folders', icon: FolderOpen },
   { id: 'conversation', label: 'Conversation', icon: MessageSquare },
   { id: 'tree', label: 'Tree', icon: ListTree },
-  { id: 'cards', label: 'Cards', icon: LayoutGrid },
+  { id: 'unsorted', label: 'Unsorted', icon: Inbox },
   { id: 'comparison', label: 'Compare', icon: Table2 },
   { id: 'insights', label: 'Insights', icon: BarChart3 },
 ];
@@ -84,10 +97,13 @@ export function WorkspaceSidebar({
   activeSpaceId,
   activeSpace,
   collections,
+  collectionsBySpace,
   selectedCollectionId,
-  totalNodesCount,
+  totalNodesCount: _totalNodesCount,
+  unsortedNodesCount = 0,
   canEdit,
   onSelectSpace,
+  onExpandSpace,
   onSelectCollection,
   onCreateSpace,
   onJoinSpace,
@@ -96,6 +112,7 @@ export function WorkspaceSidebar({
 }: WorkspaceSidebarProps) {
   const resizingRef = useRef(false);
   const [expandedSpaces, setExpandedSpaces] = useState<Record<string, boolean>>({});
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
 
   const handleResizeStart = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -131,30 +148,43 @@ export function WorkspaceSidebar({
   const isSpaceExpanded = (spaceId: string) =>
     expandedSpaces[spaceId] !== undefined ? expandedSpaces[spaceId] : spaceId === activeSpaceId;
 
+  const isFolderExpanded = (folderId: string) =>
+    expandedFolders[folderId] !== undefined ? expandedFolders[folderId] : true;
+
+  const handleCollapseAllFolders = () => {
+    const collapsedAllSpaces: Record<string, boolean> = {};
+    for (const m of memberships) collapsedAllSpaces[m.spaceId] = false;
+    setExpandedSpaces(collapsedAllSpaces);
+
+    const collapsedAllCols: Record<string, boolean> = {};
+    const activeCols = collectionsBySpace?.[activeSpaceId] ?? collections;
+    for (const c of activeCols) collapsedAllCols[c.id] = false;
+    for (const list of Object.values(collectionsBySpace || {})) {
+      for (const c of list) collapsedAllCols[c.id] = false;
+    }
+    setExpandedFolders(collapsedAllCols);
+  };
+
+  const toggleSpaceExpanded = (spaceId: string, currentlyOpen: boolean) => {
+    const nextOpen = !currentlyOpen;
+    setExpandedSpaces((prev) => ({ ...prev, [spaceId]: nextOpen }));
+    if (nextOpen) {
+      onExpandSpace?.(spaceId);
+    }
+  };
+
+  const anySpaceOrFolderOpen = useMemo(() => {
+    const anySpace = memberships.some((m) =>
+      expandedSpaces[m.spaceId] !== undefined ? expandedSpaces[m.spaceId] : m.spaceId === activeSpaceId
+    );
+    return anySpace || Object.values(expandedFolders).some(Boolean);
+  }, [memberships, expandedSpaces, activeSpaceId, expandedFolders]);
+
   const navContent = (
     <div className="group/sidebar h-full flex flex-col">
-      {/* Brand Header + Hover Collapse (<) */}
+      {/* Brand Header (static logo) + separate Panel Toggle button */}
       <div className="px-4 h-14 border-b border-zinc-200 dark:border-white/10 flex items-center justify-between gap-2 shrink-0">
-        <button
-          type="button"
-          onClick={onCollapse}
-          aria-label="Hide left panel"
-          title="Hide sidebar (<)"
-          className="group/brand hidden lg:flex items-center gap-2.5 min-w-0 text-left cursor-pointer focus:outline-none"
-        >
-          <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#FF2469] to-[#B8184D] flex items-center justify-center text-white text-xs font-bold shadow-xs shrink-0 relative overflow-hidden">
-            <span className="transition-all duration-150 group-hover/brand:opacity-0 group-hover/brand:-translate-x-2">
-              W
-            </span>
-            <ChevronLeft className="w-4 h-4 absolute opacity-0 translate-x-2 transition-all duration-150 group-hover/brand:opacity-100 group-hover/brand:translate-x-0" />
-          </span>
-          <span className="text-base font-bold tracking-tight font-display dark:text-white truncate">
-            WishLoop
-          </span>
-        </button>
-
-        {/* Mobile Brand Label */}
-        <div className="flex lg:hidden items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#FF2469] to-[#B8184D] flex items-center justify-center text-white text-xs font-bold shadow-xs shrink-0">
             W
           </span>
@@ -167,11 +197,11 @@ export function WorkspaceSidebar({
           <button
             type="button"
             onClick={onCollapse}
-            aria-label="Hide sidebar"
-            title="Hide sidebar (<)"
-            className="hidden lg:flex w-7 h-7 rounded-lg items-center justify-center text-zinc-400 opacity-0 group-hover/sidebar:opacity-100 focus:opacity-100 hover:text-zinc-900 hover:bg-zinc-100 dark:hover:text-white dark:hover:bg-white/10 transition-all cursor-pointer"
+            aria-label="Collapse panel to icon rail"
+            title="Collapse panel"
+            className="hidden lg:flex w-7 h-7 rounded-lg items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <PanelLeftClose className="w-4 h-4" />
           </button>
 
           <button
@@ -251,29 +281,18 @@ export function WorkspaceSidebar({
                       {inboxBadgeCount}
                     </span>
                   )}
+                  {page.id === 'unsorted' && unsortedNodesCount > 0 && (
+                    <span
+                      className={`font-mono text-[11px] tabular-nums ${
+                        isActive ? 'text-white/80' : 'text-zinc-400 dark:text-zinc-500'
+                      }`}
+                    >
+                      {unsortedNodesCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
-
-            <button
-              type="button"
-              onClick={() => {
-                onSelectSection('share');
-                onCloseMobile();
-              }}
-              className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
-                section === 'share'
-                  ? 'bg-zinc-900 text-white dark:bg-white/12 dark:text-white'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100/80 dark:hover:bg-white/5 hover:text-zinc-900 dark:hover:text-white'
-              }`}
-            >
-              <Share2
-                className={`w-4 h-4 shrink-0 ${
-                  section === 'share' ? 'text-[#FF4081]' : 'text-zinc-400 dark:text-zinc-500'
-                }`}
-              />
-              <span>Share</span>
-            </button>
           </nav>
         </div>
 
@@ -284,6 +303,16 @@ export function WorkspaceSidebar({
               Folders
             </span>
             <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                title="Collapse all folders"
+                aria-label="Collapse all folders"
+                disabled={!anySpaceOrFolderOpen}
+                onClick={handleCollapseAllFolders}
+                className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 dark:hover:text-white dark:hover:bg-white/10 disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+              >
+                <ChevronsDownUp className="w-3.5 h-3.5" />
+              </button>
               {onJoinSpace && (
                 <button
                   type="button"
@@ -310,28 +339,171 @@ export function WorkspaceSidebar({
           <div className="space-y-1">
             {memberships.map((m) => {
               const isCurrentSpace = m.spaceId === activeSpaceId;
-              const open = isCurrentSpace && isSpaceExpanded(m.spaceId);
+              const open = isSpaceExpanded(m.spaceId);
+              const effectiveSpaceVis =
+                isCurrentSpace && activeSpace ? activeSpace.visibility : m.visibility;
+              const effectiveSpaceName =
+                isCurrentSpace && activeSpace ? activeSpace.name : m.spaceName;
+              const rawSpaceCols = isCurrentSpace
+                ? collections
+                : collectionsBySpace?.[m.spaceId] || [];
+              // Left Folders tree shows ONLY folders (never pages). Clicking any folder opens it on the right.
+              const spaceCols = rawSpaceCols.filter((c) => c.kind !== 'page');
+
+              const spaceColIds = new Set(spaceCols.map((c) => c.id));
+              const childrenByParent = new Map<string, CollectionItem[]>();
+              const rootCols: CollectionItem[] = [];
+              for (const c of spaceCols) {
+                if (c.parentId && spaceColIds.has(c.parentId) && c.parentId !== c.id) {
+                  const arr = childrenByParent.get(c.parentId) || [];
+                  arr.push(c);
+                  childrenByParent.set(c.parentId, arr);
+                } else {
+                  rootCols.push(c);
+                }
+              }
+
+              const renderFolderNode = (col: CollectionItem, depth: number) => {
+                const subItems = childrenByParent.get(col.id) || [];
+                const hasSubItems = subItems.length > 0;
+                const folderOpen = isFolderExpanded(col.id);
+                const isSelected =
+                  isCurrentSpace &&
+                  selectedCollectionId === col.id &&
+                  section === 'workspace' &&
+                  workspaceView === 'folder';
+                const resolved = resolveCollectionVisibility(
+                  effectiveSpaceVis,
+                  rawSpaceCols,
+                  col,
+                  effectiveSpaceName,
+                  isCurrentSpace ? activeSpace?.sharedWithUids : []
+                );
+                const visTitle = resolved.lockedByParent
+                  ? `Private via ${resolved.lockedByLabel || 'parent'}`
+                  : resolved.visibility === 'public'
+                  ? 'Public'
+                  : resolved.visibility === 'private'
+                  ? 'Private'
+                  : resolved.sharedWithUids.length > 0
+                  ? `Shared (${resolved.sharedWithUids.length})`
+                  : 'Shared';
+
+                return (
+                  <div key={col.id} className="space-y-0.5">
+                    <div
+                      style={{ paddingLeft: `${depth * 12}px` }}
+                      className="group/colrow flex items-center gap-0.5"
+                    >
+                      {hasSubItems ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedFolders((prev) => ({ ...prev, [col.id]: !folderOpen }));
+                          }}
+                          aria-label={folderOpen ? `Collapse ${col.title}` : `Expand ${col.title}`}
+                          className="w-4 h-6 flex items-center justify-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer shrink-0"
+                        >
+                          {folderOpen ? (
+                            <ChevronDown className="w-3 h-3" />
+                          ) : (
+                            <ChevronRight className="w-3 h-3" />
+                          )}
+                        </button>
+                      ) : (
+                        <span className="w-4 shrink-0" />
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isCurrentSpace) {
+                            onSelectSpace(m.spaceId);
+                          }
+                          setExpandedSpaces((prev) => ({ ...prev, [m.spaceId]: true }));
+                          if (hasSubItems) {
+                            setExpandedFolders((prev) => ({ ...prev, [col.id]: true }));
+                          }
+                          onSelectCollection(col.id);
+                          onCloseMobile();
+                        }}
+                        title={`${col.title} (Folder · ${visTitle})`}
+                        className={`flex-1 min-w-0 flex items-center justify-between gap-1.5 px-2 py-1 text-xs rounded-md transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-zinc-900 text-white dark:bg-white/12 dark:text-white font-medium'
+                            : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100/70 dark:hover:bg-white/5 hover:text-zinc-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                          {hasSubItems && folderOpen ? (
+                            <FolderOpen
+                              className={`w-3 h-3 shrink-0 ${
+                                isSelected ? 'text-[#FF4081]' : 'text-zinc-400'
+                              }`}
+                            />
+                          ) : (
+                            <Folder
+                              className={`w-3 h-3 shrink-0 ${
+                                isSelected ? 'text-[#FF4081]' : 'text-zinc-400'
+                              }`}
+                            />
+                          )}
+                          <span className="truncate">{col.title}</span>
+                        </span>
+
+                        {resolved.visibility === 'public' ? (
+                          <Globe
+                            aria-label="Public"
+                            className={`w-2.5 h-2.5 shrink-0 ${
+                              isSelected ? 'text-[#FF4081]' : 'text-[#FF2469]'
+                            }`}
+                          />
+                        ) : resolved.visibility === 'private' ? (
+                          <Lock
+                            aria-label={visTitle}
+                            className="w-2.5 h-2.5 text-zinc-400 shrink-0"
+                          />
+                        ) : (
+                          <Users
+                            aria-label={visTitle}
+                            className="w-2.5 h-2.5 text-zinc-400 shrink-0"
+                          />
+                        )}
+                      </button>
+
+                      {canEdit && isCurrentSpace && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedFolders((prev) => ({ ...prev, [col.id]: true }));
+                            onCreateCollection(col.id, 'folder');
+                          }}
+                          title={`New sub-folder inside ${col.title}`}
+                          aria-label={`New sub-folder inside ${col.title}`}
+                          className="w-5 h-6 rounded flex items-center justify-center text-zinc-400 opacity-0 group-hover/colrow:opacity-100 focus:opacity-100 hover:text-zinc-900 dark:hover:text-white cursor-pointer shrink-0 transition-opacity"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+
+                    {hasSubItems && folderOpen && (
+                      <div className="space-y-0.5">
+                        {subItems.map((child) => renderFolderNode(child, depth + 1))}
+                      </div>
+                    )}
+                  </div>
+                );
+              };
 
               return (
                 <div key={m.spaceId} className="space-y-0.5">
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => {
-                        if (isCurrentSpace) {
-                          setExpandedSpaces((prev) => ({
-                            ...prev,
-                            [m.spaceId]: !open,
-                          }));
-                        } else {
-                          onSelectSpace(m.spaceId);
-                          setExpandedSpaces((prev) => ({
-                            ...prev,
-                            [m.spaceId]: true,
-                          }));
-                          onCloseMobile();
-                        }
-                      }}
+                      onClick={() => toggleSpaceExpanded(m.spaceId, open)}
                       aria-label={open ? `Collapse ${m.spaceName}` : `Expand ${m.spaceName}`}
                       className="w-5 h-6 flex items-center justify-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer shrink-0"
                     >
@@ -347,11 +519,15 @@ export function WorkspaceSidebar({
                       onClick={() => {
                         onSelectSpace(m.spaceId);
                         setExpandedSpaces((prev) => ({ ...prev, [m.spaceId]: true }));
+                        onExpandSpace?.(m.spaceId);
                         onCloseMobile();
                       }}
-                      title={`${m.spaceName} (${m.visibility} space)`}
+                      title={`${effectiveSpaceName} (${effectiveSpaceVis} space)`}
                       className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-2 py-1.5 text-xs rounded-lg transition-colors cursor-pointer ${
-                        isCurrentSpace && selectedCollectionId === 'all' && section === 'workspace'
+                        isCurrentSpace &&
+                        selectedCollectionId === 'all' &&
+                        section === 'workspace' &&
+                        workspaceView === 'folder'
                           ? 'bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white font-medium'
                           : isCurrentSpace
                           ? 'text-zinc-900 dark:text-white font-medium hover:bg-zinc-100/70 dark:hover:bg-white/5'
@@ -364,10 +540,15 @@ export function WorkspaceSidebar({
                         ) : (
                           <Folder className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 shrink-0" />
                         )}
-                        <span className="truncate">{m.spaceName}</span>
+                        <span className="truncate">{effectiveSpaceName}</span>
                       </span>
-                      {m.visibility === 'shared' ? (
+                      {effectiveSpaceVis === 'public' ? (
                         <Globe
+                          aria-label="Public space"
+                          className="w-3 h-3 text-[#FF2469] shrink-0"
+                        />
+                      ) : effectiveSpaceVis === 'shared' ? (
+                        <Users
                           aria-label="Shared space"
                           className="w-3 h-3 text-zinc-400 shrink-0"
                         />
@@ -380,51 +561,21 @@ export function WorkspaceSidebar({
                     </button>
                   </div>
 
-                  {/* Nested Sub-folders inside Active Space */}
-                  {isCurrentSpace && open && activeSpace && (
-                    <div className="ml-5 pl-2.5 border-l border-zinc-200 dark:border-white/10 space-y-0.5 py-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectCollection('all');
-                          onCloseMobile();
-                        }}
-                        className={`w-full flex items-center justify-between px-2 py-1 text-xs rounded-md transition-colors cursor-pointer ${
-                          selectedCollectionId === 'all' && section === 'workspace'
-                            ? 'bg-zinc-100 dark:bg-white/10 font-medium text-zinc-900 dark:text-white'
-                            : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100/70 dark:hover:bg-white/5 hover:text-zinc-900 dark:hover:text-white'
-                        }`}
-                      >
-                        <span>All items</span>
-                        <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
-                          {totalNodesCount}
-                        </span>
-                      </button>
+                  {/* Nested Sub-folders (Folders only) */}
+                  {open && (
+                    <div className="ml-5 pl-2 border-l border-zinc-200 dark:border-white/10 space-y-0.5 py-0.5">
+                      {rootCols.map((col) => renderFolderNode(col, 0))}
 
-                      {collections.map((col) => (
-                        <button
-                          key={col.id}
-                          type="button"
-                          onClick={() => {
-                            onSelectCollection(col.id);
-                            onCloseMobile();
-                          }}
-                          title={col.occasion ? `${col.title} · ${col.occasion}` : col.title}
-                          className={`w-full flex items-center gap-2 px-2 py-1 text-xs rounded-md transition-colors cursor-pointer ${
-                            selectedCollectionId === col.id && section === 'workspace'
-                              ? 'bg-zinc-100 dark:bg-white/10 font-medium text-zinc-900 dark:text-white'
-                              : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100/70 dark:hover:bg-white/5 hover:text-zinc-900 dark:hover:text-white'
-                          }`}
-                        >
-                          <Folder className="w-3 h-3 text-zinc-400 shrink-0" />
-                          <span className="truncate">{col.title}</span>
-                        </button>
-                      ))}
+                      {!isCurrentSpace && rootCols.length === 0 && (
+                        <div className="px-2 py-1 text-[11px] text-zinc-400">No sub-folders</div>
+                      )}
 
-                      {canEdit && (
+                      {canEdit && isCurrentSpace && (
                         <button
                           type="button"
-                          onClick={onCreateCollection}
+                          onClick={() => onCreateCollection(undefined, 'folder')}
+                          title="New folder"
+                          aria-label="New folder"
                           className="w-full flex items-center gap-2 px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors cursor-pointer"
                         >
                           <FolderPlus className="w-3 h-3 shrink-0" />
@@ -440,8 +591,10 @@ export function WorkspaceSidebar({
         </div>
       </div>
 
-      {/* Footer Slot */}
-      <div className="p-3 border-t border-zinc-200 dark:border-white/10 shrink-0">{footerSlot}</div>
+      {/* Footer Slot (rendered only when populated) */}
+      {footerSlot ? (
+        <div className="p-3 border-t border-zinc-200 dark:border-white/10 shrink-0">{footerSlot}</div>
+      ) : null}
     </div>
   );
 
@@ -463,17 +616,117 @@ export function WorkspaceSidebar({
       </aside>
 
       <aside
-        style={{ width: collapsed ? 0 : width }}
-        aria-hidden={collapsed}
-        className={`hidden lg:flex relative shrink-0 sticky top-0 h-screen bg-white dark:bg-[#080808] flex-col overflow-hidden transition-[width,border-color] duration-200 ease-out ${
-          collapsed
-            ? 'border-r-0 pointer-events-none'
-            : 'border-r border-zinc-200 dark:border-white/10'
-        }`}
+        style={{ width: collapsed ? 64 : width }}
+        className="hidden lg:flex relative shrink-0 sticky top-0 h-screen bg-white dark:bg-[#080808] border-r border-zinc-200 dark:border-white/10 flex-col overflow-hidden transition-[width] duration-200 ease-out"
       >
-        <div style={{ width }} className="h-full flex flex-col shrink-0">
-          {navContent}
-        </div>
+        {collapsed ? (
+          <div className="w-16 h-full flex flex-col items-center py-3 gap-2 shrink-0">
+            {/* Static Brand Logo Mark */}
+            <div
+              title="WishLoop"
+              className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#FF2469] to-[#B8184D] flex items-center justify-center text-white text-xs font-bold shadow-xs shrink-0"
+            >
+              W
+            </div>
+
+            {/* Dedicated Expand Toggle (separate from logo) */}
+            <button
+              type="button"
+              onClick={onCollapse}
+              title="Expand panel"
+              aria-label="Expand panel"
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSearchPopup}
+              title="Search (⌘K)"
+              aria-label="Search"
+              className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                section === 'search'
+                  ? 'bg-zinc-900 text-white dark:bg-white/15 dark:text-white'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 dark:hover:text-white dark:hover:bg-white/10'
+              }`}
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            <div className="w-8 border-t border-zinc-200/80 dark:border-white/10 my-0.5" />
+
+            <nav
+              className="flex-1 w-full flex flex-col items-center gap-1 overflow-y-auto saasto-scrollbar px-2"
+              aria-label="Workspace pages"
+            >
+              {WORKSPACE_PAGES.map((page) => {
+                const Icon = page.icon;
+                const isActive = section === 'workspace' && workspaceView === page.id;
+                const badgeCount =
+                  page.id === 'insights'
+                    ? inboxBadgeCount
+                    : page.id === 'unsorted'
+                    ? unsortedNodesCount
+                    : 0;
+                return (
+                  <button
+                    key={page.id}
+                    type="button"
+                    onClick={() => onSelectWorkspaceView(page.id)}
+                    title={page.label}
+                    aria-label={page.label}
+                    className={`relative w-10 h-10 rounded-lg flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                      isActive
+                        ? 'bg-zinc-900 text-white dark:bg-white/15 dark:text-white'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 dark:hover:text-white dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-[#FF4081]' : ''}`} />
+                    {badgeCount > 0 && (
+                      <span
+                        className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${
+                          page.id === 'insights' ? 'bg-[#FF2469]' : 'bg-zinc-400'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+
+              <div className="w-8 border-t border-zinc-200/80 dark:border-white/10 my-1.5 shrink-0" />
+
+              {activeSpace && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectSpace(activeSpace.id);
+                    onSelectWorkspaceView('folder');
+                  }}
+                  title={activeSpace.name}
+                  aria-label={`Open ${activeSpace.name}`}
+                  className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
+                >
+                  <Folder className="w-4 h-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onCreateSpace}
+                title="New Space folder"
+                aria-label="New Space folder"
+                className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </nav>
+          </div>
+        ) : (
+          <div style={{ width }} className="h-full flex flex-col shrink-0">
+            {navContent}
+          </div>
+        )}
 
         {!collapsed && (
           <div

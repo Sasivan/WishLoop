@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link2, Layers, MessageSquare } from 'lucide-react';
-import { isSafeHttpUrl } from '../utils/urlSafety';
+import { isSafeMediaUrl, isVideoMediaUrl } from '../utils/urlSafety';
 import type { NodeType } from '../types/wishloop';
 
 interface SmartImageProps {
@@ -8,7 +8,19 @@ interface SmartImageProps {
   alt: string;
   source?: string;
   nodeType?: NodeType;
+  fit?: 'cover' | 'contain';
   className?: string;
+}
+
+const SAFE_IMAGE_DATA_URL =
+  /^data:image\/(png|jpeg|jpg|webp|gif|avif|bmp|tiff|x-icon|vnd\.microsoft\.icon|svg\+xml);(charset=utf-8;)?base64,/i;
+
+function isSafeImageSrc(value?: string): boolean {
+  if (!value) return false;
+  if (SAFE_IMAGE_DATA_URL.test(value)) return true;
+  if (isSafeMediaUrl(value)) return true;
+  if (value.startsWith('/') && !value.startsWith('//')) return true;
+  return false;
 }
 
 export function SmartImage({
@@ -16,20 +28,56 @@ export function SmartImage({
   alt,
   source,
   nodeType = 'loop',
+  fit = 'cover',
   className = 'w-full h-40',
 }: SmartImageProps) {
-  const [failed, setFailed] = useState(false);
-  const validSrc = src && isSafeHttpUrl(src) ? src : '';
+  const [attempt, setAttempt] = useState<'direct' | 'proxy' | 'failed'>('direct');
 
-  if (validSrc && !failed) {
+  useEffect(() => {
+    setAttempt('direct');
+  }, [src]);
+
+  const validSrc = isSafeImageSrc(src) ? src!.trim() : '';
+  const isVideo = Boolean(validSrc && isVideoMediaUrl(validSrc));
+  const isExternalHttp = Boolean(validSrc && /^https?:\/\//i.test(validSrc));
+
+  if (validSrc && isVideo && attempt !== 'failed') {
+    return (
+      <div className={`relative overflow-hidden bg-zinc-950 ${className}`}>
+        <video
+          src={validSrc}
+          controls
+          playsInline
+          muted
+          loop
+          preload="metadata"
+          onError={() => setAttempt('failed')}
+          className={`w-full h-full ${fit === 'contain' ? 'object-contain' : 'object-cover'}`}
+        />
+      </div>
+    );
+  }
+
+  const effectiveSrc =
+    attempt === 'proxy' && isExternalHttp
+      ? `/api/proxy-image?url=${encodeURIComponent(validSrc)}`
+      : validSrc;
+
+  if (effectiveSrc && attempt !== 'failed') {
     return (
       <div className={`relative overflow-hidden bg-zinc-100 dark:bg-[#111113] ${className}`}>
         <img
-          src={validSrc}
+          src={effectiveSrc}
           alt={alt}
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-          className="w-full h-full object-cover"
+          onError={() => {
+            if (attempt === 'direct' && isExternalHttp) {
+              setAttempt('proxy');
+            } else {
+              setAttempt('failed');
+            }
+          }}
+          className={`w-full h-full ${fit === 'contain' ? 'object-contain' : 'object-cover'}`}
         />
       </div>
     );

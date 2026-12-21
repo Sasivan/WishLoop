@@ -36,6 +36,7 @@ interface LandingPageProps {
   authBusy: boolean;
   authError: string;
   onSignIn: () => void;
+  onOpenAuth?: (mode: 'signin' | 'signup') => void;
   onLaunchDemo: () => void;
   onToggleTheme: () => void;
 }
@@ -56,7 +57,7 @@ const HERO_BRANCHES = [
     kind: 'Loop',
     title: 'Herman Miller Aeron Chair',
     source: 'store.hermanmiller.com',
-    price: '$1,445 USD',
+    price: '₹1,19,900 INR',
     status: 'Shortlisted',
     msgs: 4,
     author: 'Maya',
@@ -79,7 +80,7 @@ const HERO_BRANCHES = [
     kind: 'Alternative',
     title: 'Steelcase Leap V2',
     source: 'store.steelcase.com',
-    price: '$1,299 USD',
+    price: '₹1,07,900 INR',
     status: 'Input requested',
     msgs: 3,
     author: 'Liam',
@@ -97,7 +98,7 @@ const HERO_BRANCHES = [
     kind: 'Variant',
     title: 'Size B Graphite + PostureFit SL',
     source: 'store.hermanmiller.com',
-    price: '$1,520 USD',
+    price: '₹1,25,900 INR',
     status: 'Selected',
     msgs: 2,
     author: 'Maya',
@@ -356,6 +357,7 @@ export function LandingPage({
   authBusy,
   authError,
   onSignIn,
+  onOpenAuth,
   onLaunchDemo,
   onToggleTheme,
 }: LandingPageProps) {
@@ -462,14 +464,22 @@ export function LandingPage({
             </a>
           </nav>
 
-          <div className="shrink-0">
+          <div className="shrink-0 flex items-center gap-2">
             <button
               type="button"
-              onClick={onSignIn}
+              onClick={() => (onOpenAuth ? onOpenAuth('signin') : onSignIn())}
+              disabled={authBusy}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#080808] text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/10 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              onClick={() => (onOpenAuth ? onOpenAuth('signup') : onSignIn())}
               disabled={authBusy}
               className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {authBusy ? 'Signing in...' : 'Sign in with Google'}
+              Sign up
             </button>
           </div>
         </div>
@@ -506,11 +516,11 @@ export function LandingPage({
               <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={onSignIn}
+                  onClick={() => (onOpenAuth ? onOpenAuth('signup') : onSignIn())}
                   disabled={authBusy}
                   className="px-6 py-3 text-sm font-semibold rounded-xl bg-[#FF2469] text-white hover:bg-[#E11D58] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-lg shadow-[#FF2469]/20"
                 >
-                  {authBusy ? 'Connecting...' : 'Continue with Google'}
+                  {authBusy ? 'Connecting...' : 'Get Started Free'}
                 </button>
                 <button
                   type="button"
@@ -733,7 +743,7 @@ export function LandingPage({
                                 Loop · Herman Miller Aeron Chair
                               </span>
                               <span className="font-mono text-zinc-500 tabular-nums">
-                                $1,445 · Shortlisted
+                                ₹1,19,900 · Shortlisted
                               </span>
                             </button>
                             <div className="ml-6 pl-4 border-l border-zinc-200 dark:border-white/15 space-y-2">
@@ -749,7 +759,7 @@ export function LandingPage({
                                   Alternative · Steelcase Leap V2
                                 </span>
                                 <span className="font-mono text-amber-600 dark:text-amber-400 tabular-nums">
-                                  $1,299 · Input requested
+                                  ₹1,07,900 · Input requested
                                 </span>
                               </button>
                               <button
@@ -764,7 +774,7 @@ export function LandingPage({
                                   Variant · Size B Graphite + PostureFit SL
                                 </span>
                                 <span className="font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
-                                  $1,520 · Selected
+                                  ₹1,25,900 · Selected
                                 </span>
                               </button>
                             </div>
@@ -792,9 +802,9 @@ export function LandingPage({
                             <tbody className="divide-y divide-zinc-200 dark:divide-white/10">
                               <tr>
                                 <td className="py-2.5 pr-4 text-zinc-500 dark:text-zinc-400">Price</td>
-                                <td className="py-2.5 px-4 font-mono tabular-nums">$1,445 USD</td>
-                                <td className="py-2.5 px-4 font-mono tabular-nums">$1,299 USD</td>
-                                <td className="py-2.5 pl-4 font-mono tabular-nums">$1,520 USD</td>
+                                <td className="py-2.5 px-4 font-mono tabular-nums">₹1,19,900 INR</td>
+                                <td className="py-2.5 px-4 font-mono tabular-nums">₹1,07,900 INR</td>
+                                <td className="py-2.5 pl-4 font-mono tabular-nums">₹1,25,900 INR</td>
                               </tr>
                               <tr>
                                 <td className="py-2.5 pr-4 text-zinc-500 dark:text-zinc-400">Decision</td>
@@ -1218,8 +1228,8 @@ export function LandingPage({
                           <span>Home Office Chair Loop</span>
                         </div>
                         <div className="ml-5 pl-3 border-l border-zinc-300 dark:border-white/15 space-y-2 text-zinc-600 dark:text-zinc-400">
-                          <div>Alternative · Steelcase Leap V2 ($1,299)</div>
-                          <div>Variant · Size B Graphite ($1,520)</div>
+                          <div>Alternative · Steelcase Leap V2 (₹1,07,900)</div>
+                          <div>Variant · Size B Graphite (₹1,25,900)</div>
                           <div>Subtopic · Hardwood Caster Upgrade</div>
                         </div>
                       </div>
@@ -1237,7 +1247,7 @@ export function LandingPage({
                             <div className="font-medium text-zinc-900 dark:text-white truncate">
                               Aeron Chair
                             </div>
-                            <div className="font-mono text-zinc-500">$1,445</div>
+                            <div className="font-mono text-zinc-500">₹1,19,900</div>
                           </div>
                         </div>
                         <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/10 bg-white dark:bg-[#060608]">
@@ -1251,7 +1261,7 @@ export function LandingPage({
                             <div className="font-medium text-zinc-900 dark:text-white truncate">
                               Weekender Bag
                             </div>
-                            <div className="font-mono text-zinc-500">$365</div>
+                            <div className="font-mono text-zinc-500">₹29,900</div>
                           </div>
                         </div>
                       </div>
@@ -1267,10 +1277,10 @@ export function LandingPage({
                           <div className="font-medium text-zinc-900 dark:text-zinc-200">Price</div>
                           <div className="font-medium text-zinc-900 dark:text-zinc-200">Status</div>
                           <div>Aeron</div>
-                          <div className="font-mono tabular-nums">$1,445</div>
+                          <div className="font-mono tabular-nums">₹1,19,900</div>
                           <div className="text-[#E11D58] dark:text-[#FF4081]">Shortlisted</div>
                           <div>Leap V2</div>
-                          <div className="font-mono tabular-nums">$1,299</div>
+                          <div className="font-mono tabular-nums">₹1,07,900</div>
                           <div>Exploring</div>
                         </div>
                       </div>
@@ -1630,7 +1640,7 @@ export function LandingPage({
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
                     type="button"
-                    onClick={onSignIn}
+                    onClick={() => (onOpenAuth ? onOpenAuth('signup') : onSignIn())}
                     disabled={authBusy}
                     className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold rounded-xl bg-[#FF2469] text-white hover:bg-[#E11D58] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
@@ -1734,10 +1744,10 @@ export function LandingPage({
             <div className="flex flex-col gap-2 text-zinc-500 dark:text-zinc-400">
               <button
                 type="button"
-                onClick={onSignIn}
+                onClick={() => (onOpenAuth ? onOpenAuth('signin') : onSignIn())}
                 className="text-left hover:text-zinc-900 dark:hover:text-white cursor-pointer"
               >
-                Sign in with Google
+                Sign in / Sign up
               </button>
               <button
                 type="button"

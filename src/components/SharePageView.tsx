@@ -19,7 +19,9 @@ import {
   Search,
   Share2,
   Trash2,
+  UserCheck,
   UserMinus,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -33,6 +35,7 @@ import {
   removeFriend,
   removeSpaceMember,
   resolveBranchRequest,
+  searchUsersByUsername,
   shareSpaceWithFriend,
   subscribeNodeThread,
   subscribeUserFriends,
@@ -48,6 +51,7 @@ import type {
   DecisionEvent,
   DecisionStatus,
   FriendRecord,
+  FriendRequest,
   LoopNode,
   MemberRole,
   MessageType,
@@ -56,6 +60,7 @@ import type {
   SpaceInvite,
   SpaceMember,
   SpaceVisibility,
+  UsernameRecord,
 } from '../types/wishloop';
 import {
   EMPTY_FILTER_STATE,
@@ -71,6 +76,7 @@ import {
   type VisibilityOptions,
 } from '../utils/visibility';
 import { formatPriceDisplay } from '../utils/urlSafety';
+import { toUserFacingError } from '../utils/safeErrors.ts';
 import { DiscussionPane } from './DiscussionPane';
 import { DecisionStatusLabel, NodeTypeLabel } from './StatusIndicator';
 import type { ProfileTarget } from './UserProfilePanel';
@@ -115,7 +121,15 @@ interface SharePageViewProps {
   userRole: MemberRole;
   canEdit: boolean;
   demoAdapter?: MembersDemoAdapter;
+  demoDirectoryUsers?: UsernameRecord[];
+  friendRequests?: FriendRequest[];
   shareablePeople?: ShareablePerson[];
+  onSendFriendRequest?: (record: UsernameRecord) => Promise<void> | void;
+  onRespondFriendRequest?: (
+    req: FriendRequest,
+    decision: 'accepted' | 'declined'
+  ) => Promise<void> | void;
+  onCancelFriendRequest?: (requestId: string) => Promise<void> | void;
   onChangeFolderVisibility?: (
     collectionId: string,
     visibility: SpaceVisibility,
@@ -260,7 +274,12 @@ export function SharePageView({
   userRole,
   canEdit,
   demoAdapter,
+  demoDirectoryUsers,
+  friendRequests = [],
   shareablePeople,
+  onSendFriendRequest,
+  onRespondFriendRequest,
+  onCancelFriendRequest,
   onChangeFolderVisibility,
   onChangeNodeVisibility,
   onShareLink,
@@ -278,6 +297,12 @@ export function SharePageView({
   const [friends, setFriends] = useState<FriendRecord[]>([]);
   const [friendRoles, setFriendRoles] = useState<Record<string, 'editor' | 'viewer'>>({});
   const [sharingUid, setSharingUid] = useState('');
+  const [peopleTab, setPeopleTab] = useState<'friends' | 'requests' | 'discover'>('friends');
+  const [discoverQuery, setDiscoverQuery] = useState('');
+  const [discoverResults, setDiscoverResults] = useState<UsernameRecord[]>([]);
+  const [discoverLoading, setDiscoverLoading] = useState(false);
+  const [discoverError, setDiscoverError] = useState('');
+  const [peopleBusyKey, setPeopleBusyKey] = useState('');
 
   const [myUsername, setMyUsername] = useState(
     'username' in currentUser && currentUser.username ? currentUser.username : ''
@@ -362,6 +387,89 @@ export function SharePageView({
     }
     return subscribeUserFriends(currentUser.uid, setFriends);
   }, [demoAdapter, currentUser.uid]);
+
+  // Discover people search (reuses searchUsersByUsername in live mode or demo directory in demo mode)
+  useEffect(() => {
+    if (peopleTab !== 'discover') return;
+    let cancelled = false;
+    const clean = discoverQuery.trim().replace(/^@+/, '').toLowerCase();
+
+    if (demoDirectoryUsers) {
+      const list = demoDirectoryUsers
+        .filter((u) => u.uid !== currentUser.uid)
+        .filter(
+          (u) =>
+            !clean ||
+            u.usernameLower.includes(clean) ||
+            u.displayName.toLowerCase().includes(clean)
+        )
+        .slice(0, 20);
+      setDiscoverResults(list);
+      setDiscoverError('');
+      setDiscoverLoading(false);
+      return;
+    }
+
+    if (demoAdapter) {
+      setDiscoverResults([]);
+      setDiscoverError('');
+      setDiscoverLoading(false);
+      return;
+    }
+
+    if (!clean) {
+      setDiscoverResults([]);
+      setDiscoverError('');
+      setDiscoverLoading(false);
+      return;
+    }
+
+    setDiscoverLoading(true);
+    setDiscoverError('');
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await searchUsersByUsername(clean);
+        if (!cancelled) {
+          setDiscoverResults(res.filter((u) => u.uid !== currentUser.uid));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setDiscoverResults([]);
+          setDiscoverError(toUserFacingError(err, 'Search failed.'));
+        }
+      } finally {
+        if (!cancelled) setDiscoverLoading(false);
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [peopleTab, discoverQuery, demoDirectoryUsers, demoAdapter, currentUser.uid]);
+
+  const incomingRequests = useMemo(
+    () => friendRequests.filter((r) => r.status === 'pending' && r.toUid === currentUser.uid),
+    [friendRequests, currentUser.uid]
+  );
+  const outgoingRequests = useMemo(
+    () => friendRequests.filter((r) => r.status === 'pending' && r.fromUid === currentUser.uid),
+    [friendRequests, currentUser.uid]
+  );
+  const totalPendingCount = incomingRequests.length + outgoingRequests.length;
+
+  const runPeopleAction = async (key: string, action?: () => Promise<void> | void) => {
+    if (!action) return;
+    setPeopleBusyKey(key);
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      setError(toUserFacingError(err, 'Action failed.'));
+    } finally {
+      setPeopleBusyKey('');
+    }
+  };
 
   useEffect(() => {
     if (!linkPopoverOpen) return;
@@ -747,7 +855,7 @@ export function SharePageView({
       setOptimisticSpaceSharedUids(prevUids);
       setOptimisticFolderVis(prevFolderOverrides);
       setOptimisticNodeVis(prevNodeOverrides);
-      setError(err instanceof Error ? err.message : 'Failed to update visibility.');
+      setError(toUserFacingError(err, 'Failed to update visibility.'));
     }
   };
 
@@ -816,7 +924,7 @@ export function SharePageView({
       setOptimisticSpaceSharedUids(prevSpaceUidsOverride);
       setOptimisticFolderVis(prevFolderOverrides);
       setOptimisticNodeVis(prevNodeOverrides);
-      setError(err instanceof Error ? err.message : 'Failed to update folder visibility.');
+      setError(toUserFacingError(err, 'Failed to update folder visibility.'));
     }
   };
 
@@ -830,7 +938,7 @@ export function SharePageView({
       setMyUsername(claimed);
       setClaimHandle('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not set username.');
+      setError(toUserFacingError(err, 'Could not set username.'));
     } finally {
       setClaimingHandle(false);
     }
@@ -845,7 +953,7 @@ export function SharePageView({
         await removeFriend(currentUser.uid, friendUid);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not remove friend.');
+      setError(toUserFacingError(err, 'Could not remove friend.'));
     }
   };
 
@@ -861,7 +969,7 @@ export function SharePageView({
         await shareSpaceWithFriend(space, friend, role);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not share Space.');
+      setError(toUserFacingError(err, 'Could not share Space.'));
     } finally {
       setSharingUid('');
     }
@@ -876,7 +984,7 @@ export function SharePageView({
         await updateMemberRole(space.id, memberUid, nextRole);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update role.');
+      setError(toUserFacingError(err, 'Failed to update role.'));
     }
   };
 
@@ -889,7 +997,7 @@ export function SharePageView({
         await removeSpaceMember(space.id, memberUid);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to remove member.');
+      setError(toUserFacingError(err, 'Failed to remove member.'));
     }
   };
 
@@ -953,7 +1061,7 @@ export function SharePageView({
       setOptimisticSpaceSharedUids(prevSpaceUidsOverride);
       setOptimisticFolderVis(prevFolderOverrides);
       setOptimisticNodeVis(prevNodeOverrides);
-      setError(err instanceof Error ? err.message : 'Failed to update item visibility.');
+      setError(toUserFacingError(err, 'Failed to update item visibility.'));
     }
   };
 
@@ -1510,13 +1618,13 @@ export function SharePageView({
             </form>
           )}
 
-          {/* Friends Card (Search moved cleanly to top universal Search popup) */}
+          {/* People Discovery & Access Card (Friends / Requests / Discover) */}
           <section className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#FF2469]" />
-                <h2 className="text-xs font-semibold text-zinc-900 dark:text-white">
-                  Friends ({friends.length})
+              <div className="flex items-center gap-2 min-w-0">
+                <Users className="w-4 h-4 text-[#FF2469] shrink-0" />
+                <h2 className="text-xs font-semibold text-zinc-900 dark:text-white truncate">
+                  People &amp; Access
                 </h2>
               </div>
 
@@ -1524,216 +1632,547 @@ export function SharePageView({
                 <button
                   type="button"
                   onClick={onOpenSearchPopup}
-                  title="Search directory by @username"
-                  aria-label="Search @usernames"
-                  className="w-7 h-7 rounded-lg border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/5 hover:border-zinc-300 cursor-pointer"
+                  title="Open global search (⌘K)"
+                  aria-label="Open global search"
+                  className="w-7 h-7 rounded-lg border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/5 hover:border-zinc-300 cursor-pointer shrink-0"
                 >
                   <Search className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
 
-            {optimisticSpaceVis === 'private' && (
+            {/* Compact Tabs */}
+            <div
+              role="tablist"
+              aria-label="People views"
+              className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-zinc-100/80 dark:bg-white/5 border border-zinc-200/70 dark:border-white/8"
+            >
+              {(
+                [
+                  { id: 'friends', label: 'Friends', count: friends.length },
+                  { id: 'requests', label: 'Requests', count: totalPendingCount },
+                  { id: 'discover', label: 'Discover', count: 0 },
+                ] as const
+              ).map((tabItem) => {
+                const active = peopleTab === tabItem.id;
+                return (
+                  <button
+                    key={tabItem.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setPeopleTab(tabItem.id)}
+                    className={`h-7 px-2 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-white dark:bg-[#141418] text-zinc-900 dark:text-white shadow-xs'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <span className="truncate">{tabItem.label}</span>
+                    {tabItem.count > 0 && (
+                      <span
+                        className={`font-mono text-[10px] tabular-nums ${
+                          tabItem.id === 'requests' && incomingRequests.length > 0
+                            ? 'text-[#FF2469] font-semibold'
+                            : 'text-zinc-400 dark:text-zinc-500'
+                        }`}
+                      >
+                        {tabItem.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {optimisticSpaceVis === 'private' && peopleTab === 'friends' && (
               <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-zinc-50 dark:bg-[#0D0D11] border border-zinc-200/80 dark:border-white/10 text-[11px] text-zinc-500 dark:text-zinc-400">
                 <Lock className="w-3 h-3 shrink-0" />
                 <span>Private Space — switch to Shared or Public to invite friends.</span>
               </div>
             )}
 
-            {friends.length === 0 ? (
-              <div className="py-5 text-center space-y-2 border border-dashed border-zinc-200 dark:border-white/10 rounded-lg">
-                <p className="text-xs text-zinc-400">No friends yet</p>
-                {onOpenSearchPopup && (
-                  <button
-                    type="button"
-                    onClick={onOpenSearchPopup}
-                    aria-label="Search @usernames"
-                    title="Find @username"
-                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] cursor-pointer"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="divide-y divide-zinc-100 dark:divide-white/8">
-                {friends.map((friend) => {
-                  const memberRecord = memberMap.get(friend.uid);
-                  const selectedRole = friendRoles[friend.uid] || 'editor';
-                  return (
-                    <div
-                      key={friend.uid}
-                      className="py-2.5 flex items-center justify-between gap-2"
+            {peopleTab === 'friends' && (
+              <>
+                {friends.length === 0 ? (
+                  <div className="py-5 text-center space-y-2 border border-dashed border-zinc-200 dark:border-white/10 rounded-lg">
+                    <p className="text-xs text-zinc-400">No friends yet</p>
+                    <button
+                      type="button"
+                      onClick={() => setPeopleTab('discover')}
+                      className="inline-flex items-center gap-1.5 px-3 h-7 rounded-lg bg-[#FF2469] text-white text-[11px] font-medium hover:bg-[#E11D58] cursor-pointer"
                     >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenProfile?.({
-                            uid: friend.uid,
-                            username: friend.username,
-                            displayName: friend.displayName,
-                            photoUrl: friend.photoUrl,
-                          })
-                        }
-                        className="flex items-center gap-2.5 min-w-0 text-left group cursor-pointer"
-                      >
-                        <FirstLetterAvatar
-                          person={{
-                            uid: friend.uid,
-                            name: friend.displayName,
-                            photoUrl: friend.photoUrl,
-                          }}
-                        />
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-zinc-900 dark:text-white truncate group-hover:text-[#E11D58] dark:group-hover:text-[#FF4081]">
-                            {friend.displayName}
-                          </div>
-                          <div className="font-mono text-[11px] text-zinc-400 truncate">
-                            @{friend.username}
+                      <UserPlus className="w-3 h-3" />
+                      <span>Find people</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-zinc-100 dark:divide-white/8">
+                    {friends.map((friend) => {
+                      const memberRecord = memberMap.get(friend.uid);
+                      const selectedRole = friendRoles[friend.uid] || 'editor';
+                      return (
+                        <div
+                          key={friend.uid}
+                          className="py-2.5 flex items-center justify-between gap-2"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenProfile?.({
+                                uid: friend.uid,
+                                username: friend.username,
+                                displayName: friend.displayName,
+                                photoUrl: friend.photoUrl,
+                              })
+                            }
+                            className="flex items-center gap-2.5 min-w-0 text-left group cursor-pointer"
+                          >
+                            <FirstLetterAvatar
+                              person={{
+                                uid: friend.uid,
+                                name: friend.displayName,
+                                photoUrl: friend.photoUrl,
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-zinc-900 dark:text-white truncate group-hover:text-[#E11D58] dark:group-hover:text-[#FF4081]">
+                                {friend.displayName}
+                              </div>
+                              <div className="font-mono text-[11px] text-zinc-400 truncate">
+                                @{friend.username}
+                              </div>
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {memberRecord ? (
+                              <>
+                                {isOwner && memberRecord.role !== 'owner' ? (
+                                  <>
+                                    <CustomSelect
+                                      ariaLabel={`Role for ${friend.displayName}`}
+                                      value={memberRecord.role as 'editor' | 'viewer'}
+                                      compact
+                                      align="right"
+                                      options={[
+                                        { value: 'editor', label: 'Editor' },
+                                        { value: 'viewer', label: 'Viewer' },
+                                      ]}
+                                      onChange={(role) => void handleRoleChange(friend.uid, role)}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRemoveMember(friend.uid)}
+                                      title="Remove from Space"
+                                      aria-label={`Remove ${friend.displayName} from Space`}
+                                      className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                                    >
+                                      <UserMinus className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="font-mono text-[11px] text-zinc-500 capitalize px-2 py-0.5 rounded bg-zinc-100 dark:bg-white/10">
+                                    {memberRecord.role}
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              isOwner &&
+                              optimisticSpaceVis !== 'private' && (
+                                <>
+                                  <CustomSelect
+                                    ariaLabel={`Role for ${friend.displayName}`}
+                                    value={selectedRole}
+                                    compact
+                                    align="right"
+                                    options={[
+                                      { value: 'editor', label: 'Editor' },
+                                      { value: 'viewer', label: 'Viewer' },
+                                    ]}
+                                    onChange={(r) =>
+                                      setFriendRoles((prev) => ({ ...prev, [friend.uid]: r }))
+                                    }
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={sharingUid === friend.uid}
+                                    onClick={() => void handleShareWithFriend(friend)}
+                                    title={`Share Space with ${friend.displayName}`}
+                                    aria-label={`Share Space with ${friend.displayName}`}
+                                    className="w-7 h-7 rounded-md bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 flex items-center justify-center hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Share2 className="w-3 h-3" />
+                                  </button>
+                                </>
+                              )
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveFriend(friend.uid)}
+                              title="Remove friend"
+                              aria-label={`Remove friend ${friend.displayName}`}
+                              className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
-                      </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {memberRecord ? (
-                          <>
-                            {isOwner && memberRecord.role !== 'owner' ? (
+                {/* Additional Space Collaborators not in Friends */}
+                {nonFriendMembers.length > 0 && (
+                  <div className="pt-3 border-t border-zinc-100 dark:border-white/8 space-y-1.5">
+                    <div className="text-[11px] font-medium text-zinc-400">
+                      Other Space Collaborators ({nonFriendMembers.length})
+                    </div>
+                    <div className="divide-y divide-zinc-100 dark:divide-white/8">
+                      {nonFriendMembers.map((mem) => (
+                        <div key={mem.uid} className="py-2 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenProfile?.({
+                                uid: mem.uid,
+                                displayName: mem.displayName,
+                                photoUrl: mem.photoUrl,
+                              })
+                            }
+                            className="flex items-center gap-2 min-w-0 text-left group cursor-pointer"
+                          >
+                            <FirstLetterAvatar
+                              size="sm"
+                              person={{ uid: mem.uid, name: mem.displayName, role: mem.role }}
+                            />
+                            <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200 truncate group-hover:text-[#E11D58]">
+                              {mem.displayName}
+                            </span>
+                          </button>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isOwner && mem.role !== 'owner' ? (
                               <>
                                 <CustomSelect
-                                  ariaLabel={`Role for ${friend.displayName}`}
-                                  value={memberRecord.role as 'editor' | 'viewer'}
+                                  ariaLabel={`Role for ${mem.displayName}`}
+                                  value={mem.role as 'editor' | 'viewer'}
                                   compact
                                   align="right"
                                   options={[
                                     { value: 'editor', label: 'Editor' },
                                     { value: 'viewer', label: 'Viewer' },
                                   ]}
-                                  onChange={(role) => void handleRoleChange(friend.uid, role)}
+                                  onChange={(role) => void handleRoleChange(mem.uid, role)}
                                 />
                                 <button
                                   type="button"
-                                  onClick={() => void handleRemoveMember(friend.uid)}
+                                  onClick={() => void handleRemoveMember(mem.uid)}
                                   title="Remove from Space"
-                                  aria-label={`Remove ${friend.displayName} from Space`}
-                                  className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                                  aria-label={`Remove ${mem.displayName}`}
+                                  className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-red-500 cursor-pointer"
                                 >
                                   <UserMinus className="w-3.5 h-3.5" />
                                 </button>
                               </>
                             ) : (
-                              <span className="font-mono text-[11px] text-zinc-500 capitalize px-2 py-0.5 rounded bg-zinc-100 dark:bg-white/10">
-                                {memberRecord.role}
+                              <span className="font-mono text-[11px] text-zinc-400 capitalize">
+                                {mem.role}
                               </span>
                             )}
-                          </>
-                        ) : (
-                          isOwner &&
-                          optimisticSpaceVis !== 'private' && (
-                            <>
-                              <CustomSelect
-                                ariaLabel={`Role for ${friend.displayName}`}
-                                value={selectedRole}
-                                compact
-                                align="right"
-                                options={[
-                                  { value: 'editor', label: 'Editor' },
-                                  { value: 'viewer', label: 'Viewer' },
-                                ]}
-                                onChange={(r) =>
-                                  setFriendRoles((prev) => ({ ...prev, [friend.uid]: r }))
-                                }
-                              />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {peopleTab === 'requests' && (
+              <div className="space-y-3">
+                {totalPendingCount === 0 ? (
+                  <div className="py-6 text-center space-y-1.5 border border-dashed border-zinc-200 dark:border-white/10 rounded-lg">
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">No pending requests</p>
+                    <p className="text-[11px] text-zinc-400">
+                      Incoming and sent friend requests appear here.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {incomingRequests.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                          Incoming ({incomingRequests.length})
+                        </div>
+                        <div className="divide-y divide-zinc-100 dark:divide-white/8">
+                          {incomingRequests.map((req) => (
+                            <div key={req.id} className="py-2 flex items-center justify-between gap-2">
                               <button
                                 type="button"
-                                disabled={sharingUid === friend.uid}
-                                onClick={() => void handleShareWithFriend(friend)}
-                                title={`Share Space with ${friend.displayName}`}
-                                aria-label={`Share Space with ${friend.displayName}`}
-                                className="w-7 h-7 rounded-md bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 flex items-center justify-center hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                                onClick={() =>
+                                  onOpenProfile?.({
+                                    uid: req.fromUid,
+                                    username: req.fromUsername,
+                                    displayName: req.fromDisplayName,
+                                    photoUrl: req.fromPhotoUrl,
+                                  })
+                                }
+                                className="flex items-center gap-2 min-w-0 text-left group cursor-pointer"
                               >
-                                <Share2 className="w-3 h-3" />
+                                <FirstLetterAvatar
+                                  size="sm"
+                                  person={{
+                                    uid: req.fromUid,
+                                    name: req.fromDisplayName,
+                                    photoUrl: req.fromPhotoUrl,
+                                  }}
+                                />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-zinc-900 dark:text-white truncate group-hover:text-[#FF2469]">
+                                    {req.fromDisplayName}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-zinc-400 truncate">
+                                    @{req.fromUsername}
+                                  </div>
+                                </div>
                               </button>
-                            </>
-                          )
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void handleRemoveFriend(friend.uid)}
-                          title="Remove friend"
-                          aria-label={`Remove friend ${friend.displayName}`}
-                          className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={peopleBusyKey === `acc:${req.id}` || !onRespondFriendRequest}
+                                  onClick={() =>
+                                    void runPeopleAction(`acc:${req.id}`, () =>
+                                      onRespondFriendRequest?.(req, 'accepted')
+                                    )
+                                  }
+                                  className="h-7 px-2.5 rounded-md bg-[#FF2469] text-white text-[11px] font-medium hover:bg-[#E11D58] disabled:opacity-50 cursor-pointer"
+                                >
+                                  Accept
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={peopleBusyKey === `dec:${req.id}` || !onRespondFriendRequest}
+                                  onClick={() =>
+                                    void runPeopleAction(`dec:${req.id}`, () =>
+                                      onRespondFriendRequest?.(req, 'declined')
+                                    )
+                                  }
+                                  aria-label={`Decline ${req.fromDisplayName}`}
+                                  title="Decline"
+                                  className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white disabled:opacity-50 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    )}
+
+                    {outgoingRequests.length > 0 && (
+                      <div className="space-y-1.5 pt-2 border-t border-zinc-100 dark:border-white/8 first:border-t-0 first:pt-0">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                          Sent ({outgoingRequests.length})
+                        </div>
+                        <div className="divide-y divide-zinc-100 dark:divide-white/8">
+                          {outgoingRequests.map((req) => (
+                            <div key={req.id} className="py-2 flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenProfile?.({
+                                    uid: req.toUid,
+                                    username: req.toUsername,
+                                    displayName: req.toDisplayName,
+                                    photoUrl: req.toPhotoUrl,
+                                  })
+                                }
+                                className="flex items-center gap-2 min-w-0 text-left group cursor-pointer"
+                              >
+                                <FirstLetterAvatar
+                                  size="sm"
+                                  person={{
+                                    uid: req.toUid,
+                                    name: req.toDisplayName,
+                                    photoUrl: req.toPhotoUrl,
+                                  }}
+                                />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-zinc-900 dark:text-white truncate group-hover:text-[#FF2469]">
+                                    {req.toDisplayName}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-zinc-400 truncate">
+                                    @{req.toUsername}
+                                  </div>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={peopleBusyKey === `can:${req.id}` || !onCancelFriendRequest}
+                                onClick={() =>
+                                  void runPeopleAction(`can:${req.id}`, () =>
+                                    onCancelFriendRequest?.(req.id)
+                                  )
+                                }
+                                className="h-7 px-2.5 rounded-md border border-zinc-200 dark:border-white/12 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/5 disabled:opacity-50 cursor-pointer shrink-0"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
 
-            {/* Additional Space Collaborators not in Friends */}
-            {nonFriendMembers.length > 0 && (
-              <div className="pt-3 border-t border-zinc-100 dark:border-white/8 space-y-1.5">
-                <div className="text-[11px] font-medium text-zinc-400">
-                  Other Space Collaborators ({nonFriendMembers.length})
+            {peopleTab === 'discover' && (
+              <div className="space-y-3">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={discoverQuery}
+                    onChange={(e) => setDiscoverQuery(e.target.value)}
+                    placeholder="Search by @username..."
+                    aria-label="Search people by username"
+                    className="w-full h-8 pl-8 pr-8 rounded-lg border border-zinc-200 dark:border-white/12 bg-zinc-50 dark:bg-[#0D0D10] text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-[#FF2469]"
+                  />
+                  {discoverQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setDiscoverQuery('')}
+                      aria-label="Clear search"
+                      className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
-                <div className="divide-y divide-zinc-100 dark:divide-white/8">
-                  {nonFriendMembers.map((mem) => (
-                    <div key={mem.uid} className="py-2 flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenProfile?.({
-                            uid: mem.uid,
-                            displayName: mem.displayName,
-                            photoUrl: mem.photoUrl,
-                          })
-                        }
-                        className="flex items-center gap-2 min-w-0 text-left group cursor-pointer"
-                      >
-                        <FirstLetterAvatar
-                          size="sm"
-                          person={{ uid: mem.uid, name: mem.displayName, role: mem.role }}
-                        />
-                        <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200 truncate group-hover:text-[#E11D58]">
-                          {mem.displayName}
-                        </span>
-                      </button>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {isOwner && mem.role !== 'owner' ? (
-                          <>
-                            <CustomSelect
-                              ariaLabel={`Role for ${mem.displayName}`}
-                              value={mem.role as 'editor' | 'viewer'}
-                              compact
-                              align="right"
-                              options={[
-                                { value: 'editor', label: 'Editor' },
-                                { value: 'viewer', label: 'Viewer' },
-                              ]}
-                              onChange={(role) => void handleRoleChange(mem.uid, role)}
+                {discoverError && (
+                  <p className="text-[11px] text-red-500 px-1">{discoverError}</p>
+                )}
+
+                {discoverLoading ? (
+                  <div className="py-6 flex items-center justify-center gap-2 text-xs text-zinc-400">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Searching...</span>
+                  </div>
+                ) : !discoverQuery.trim() && !demoDirectoryUsers ? (
+                  <div className="py-5 text-center border border-dashed border-zinc-200 dark:border-white/10 rounded-lg px-3">
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      Type a @username to find people on WishLoop.
+                    </p>
+                  </div>
+                ) : discoverResults.length === 0 ? (
+                  <div className="py-5 text-center border border-dashed border-zinc-200 dark:border-white/10 rounded-lg px-3">
+                    <p className="text-xs text-zinc-400">No matching users found.</p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-zinc-100 dark:divide-white/8">
+                    {discoverResults.map((person) => {
+                      const alreadyFriend = friendUidSet.has(person.uid);
+                      const outgoing = outgoingRequests.find((r) => r.toUid === person.uid);
+                      const incoming = incomingRequests.find((r) => r.fromUid === person.uid);
+                      const busy = peopleBusyKey === `add:${person.uid}`;
+                      return (
+                        <div
+                          key={person.uid}
+                          className="py-2 flex items-center justify-between gap-2"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenProfile?.({
+                                uid: person.uid,
+                                username: person.username,
+                                displayName: person.displayName,
+                                photoUrl: person.photoUrl,
+                              })
+                            }
+                            className="flex items-center gap-2 min-w-0 text-left group cursor-pointer"
+                          >
+                            <FirstLetterAvatar
+                              size="sm"
+                              person={{
+                                uid: person.uid,
+                                name: person.displayName,
+                                photoUrl: person.photoUrl,
+                              }}
                             />
-                            <button
-                              type="button"
-                              onClick={() => void handleRemoveMember(mem.uid)}
-                              title="Remove from Space"
-                              aria-label={`Remove ${mem.displayName}`}
-                              className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-red-500 cursor-pointer"
-                            >
-                              <UserMinus className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        ) : (
-                          <span className="font-mono text-[11px] text-zinc-400 capitalize">
-                            {mem.role}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-zinc-900 dark:text-white truncate group-hover:text-[#FF2469]">
+                                {person.displayName}
+                              </div>
+                              <div className="font-mono text-[10px] text-zinc-400 truncate">
+                                @{person.username}
+                              </div>
+                            </div>
+                          </button>
+
+                          <div className="shrink-0">
+                            {alreadyFriend ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                                <UserCheck className="w-3.5 h-3.5" />
+                                <span>Friends</span>
+                              </span>
+                            ) : outgoing ? (
+                              <button
+                                type="button"
+                                disabled={peopleBusyKey === `can:${outgoing.id}` || !onCancelFriendRequest}
+                                onClick={() =>
+                                  void runPeopleAction(`can:${outgoing.id}`, () =>
+                                    onCancelFriendRequest?.(outgoing.id)
+                                  )
+                                }
+                                className="h-7 px-2.5 rounded-md border border-zinc-200 dark:border-white/12 text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                              >
+                                Sent
+                              </button>
+                            ) : incoming ? (
+                              <button
+                                type="button"
+                                disabled={peopleBusyKey === `acc:${incoming.id}` || !onRespondFriendRequest}
+                                onClick={() =>
+                                  void runPeopleAction(`acc:${incoming.id}`, () =>
+                                    onRespondFriendRequest?.(incoming, 'accepted')
+                                  )
+                                }
+                                className="h-7 px-2.5 rounded-md bg-[#FF2469] text-white text-[11px] font-medium hover:bg-[#E11D58] cursor-pointer"
+                              >
+                                Accept
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy || !onSendFriendRequest}
+                                onClick={() =>
+                                  void runPeopleAction(`add:${person.uid}`, () =>
+                                    onSendFriendRequest?.(person)
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-[11px] font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                              >
+                                {busy ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <UserPlus className="w-3 h-3" />
+                                )}
+                                <span>Add</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </section>

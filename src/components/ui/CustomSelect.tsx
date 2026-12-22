@@ -238,11 +238,13 @@ export function CustomSelect<T extends string = string>({
               )}
               <span className="truncate">{selected ? selected.label : placeholder}</span>
             </span>
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 shrink-0 transition-transform duration-150 ${
-                open ? 'rotate-180 text-[#FF2469]' : ''
-              }`}
-            />
+            {!compact && (
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 shrink-0 transition-transform duration-150 ${
+                  open ? 'rotate-180 text-[#FF2469]' : ''
+                }`}
+              />
+            )}
           </>
         )}
       </button>

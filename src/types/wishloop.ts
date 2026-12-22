@@ -19,7 +19,6 @@ export type WorkspaceView =
   | 'messages'
   | 'folder'
   | 'conversation'
-  | 'tree'
   | 'unsorted'
   | 'cards'
   | 'comparison'

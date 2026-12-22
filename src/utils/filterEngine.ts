@@ -5,7 +5,7 @@ import type {
   NodeType,
   SpaceMember,
 } from '../types/wishloop';
-import { parseNumericPrice } from '../components/LiveWorkspaceCharts';
+import { parseNumericPrice } from './price';
 
 export type FilterCombinator = 'and' | 'or';
 

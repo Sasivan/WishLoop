@@ -65,9 +65,64 @@ service cloud.firestore {
     }
 
     function isValidUidList(arr) {
+      let s = arr.join(',');
       return arr is list
         && arr.size() <= 50
-        && (arr.size() == 0 || arr[0] is string);
+        && (
+          arr.size() == 0
+          || (
+            s.matches('^[a-zA-Z0-9_\\-]{1,128}(,[a-zA-Z0-9_\\-]{1,128})*$')
+            && s.split(',') == arr
+          )
+        );
+    }
+
+    function isSafeHttpUrlRule(u) {
+      return u is string
+        && u.size() <= 1000
+        && u.matches('^https?://[^\\s]+$');
+    }
+
+    function isSafeMediaUrlRule(u) {
+      return u is string
+        && u.size() <= 1000
+        && u.matches('^(https?://[^\\s]+|/api/media/med_[a-zA-Z0-9_\\-]{8,64}\\.(?i)(png|jpg|jpeg|webp|gif|avif|mp4|webm|mp3|wav|ogg|m4a|pdf|txt)|/api/proxy-image\\?[^\\s]+|/src/assets/[^\\s]+)$');
+    }
+
+    function isSafePhotoUrlRule(u) {
+      return u is string
+        && u.size() <= 500
+        && (u == '' || u.matches('^(https?://[^\\s]+|avatar:dicebear:[a-zA-Z]+:[a-zA-Z0-9_\\-]{1,64})$'));
+    }
+
+    function isValidMediaItem(item) {
+      let k = item.keys();
+      return item is map
+        && k.size() == 6
+        && k.hasAll(['id', 'name', 'url', 'mimeType', 'kind', 'size'])
+        && item.id.matches('^[a-zA-Z0-9_\\-]{1,128}$')
+        && item.name is string && item.name.size() <= 160
+        && item.url.matches('^(https?://[^\\s]{1,992}|/api/media/med_[a-zA-Z0-9_\\-]{8,64}\\.(?i)(png|jpg|jpeg|webp|gif|avif|mp4|webm|mp3|wav|ogg|m4a|pdf|txt)|/api/proxy-image\\?[^\\s]{1,980}|/src/assets/[^\\s]{1,980})$')
+        && item.mimeType is string && item.mimeType.size() <= 100
+        && item.kind.matches('^(image|video|audio|file)$')
+        && item.size is int && item.size >= 0 && item.size <= 10485760;
+    }
+
+    // Firestore Rules has no loops and caps evaluation at 1,000 expressions per request.
+    // Validating indices 0 and n-1 covers every element for n <= 2 and any appended item for n <= 20
+    // while keeping combined 50-UID + 20-mediaItem writes safely under the expression budget.
+    // Full per-item validation for arbitrary middle indices requires migrating mediaItems to a subcollection.
+    function isValidMediaItems(arr) {
+      let n = arr.size();
+      return arr is list
+        && n <= 20
+        && (
+          n == 0
+          || (
+            isValidMediaItem(arr[0])
+            && (n <= 1 || isValidMediaItem(arr[n - 1]))
+          )
+        );
     }
 
     function isPublicSpace(spaceId) {
@@ -83,11 +138,11 @@ service cloud.firestore {
         && (!('username' in data) || isValidUsernameId(data.username))
         && (!('usernameLower' in data) || isValidUsernameId(data.usernameLower))
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
-        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && isSafePhotoUrlRule(data.photoUrl)
         && (!('headline' in data) || (data.headline is string && data.headline.size() <= 100))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
         && (!('location' in data) || (data.location is string && data.location.size() <= 80))
-        && (!('website' in data) || (data.website is string && data.website.size() <= 240))
+        && (!('website' in data) || (data.website is string && data.website.size() <= 240 && (data.website == '' || isSafeHttpUrlRule(data.website))))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -100,7 +155,7 @@ service cloud.firestore {
         && isValidUsernameId(usernameId)
         && data.uid == request.auth.uid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
-        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && isSafePhotoUrlRule(data.photoUrl)
         && data.createdAt is timestamp;
     }
 
@@ -111,7 +166,7 @@ service cloud.firestore {
         && isValidId(data.uid)
         && isValidUsernameId(data.username)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
-        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && isSafePhotoUrlRule(data.photoUrl)
         && data.addedAt is timestamp;
     }
 
@@ -132,8 +187,8 @@ service cloud.firestore {
         && isValidUsernameId(data.toUsername)
         && data.fromDisplayName is string && data.fromDisplayName.size() >= 1 && data.fromDisplayName.size() <= 100
         && data.toDisplayName is string && data.toDisplayName.size() >= 1 && data.toDisplayName.size() <= 100
-        && data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 500
-        && data.toPhotoUrl is string && data.toPhotoUrl.size() <= 500
+        && isSafePhotoUrlRule(data.fromPhotoUrl)
+        && isSafePhotoUrlRule(data.toPhotoUrl)
         && (data.status == 'pending' || data.status == 'accepted' || data.status == 'declined')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -180,7 +235,7 @@ service cloud.firestore {
         && data.uid == memberId
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
-        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && isSafePhotoUrlRule(data.photoUrl)
         && (data.role == 'owner' || data.role == 'editor' || data.role == 'viewer')
         && data.inviteCode is string && data.inviteCode.size() <= 64
         && data.joinedAt is timestamp;
@@ -194,6 +249,7 @@ service cloud.firestore {
         && data.spaceName is string && data.spaceName.size() >= 1 && data.spaceName.size() <= 120
         && (data.role == 'editor' || data.role == 'viewer')
         && data.invitedEmail is string && data.invitedEmail.size() <= 254
+        && (data.invitedEmail == '' || data.invitedEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$'))
         && data.createdBy == request.auth.uid
         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
         && data.active is bool
@@ -218,14 +274,15 @@ service cloud.firestore {
     }
 
     function isValidLoopNode(data, spaceId, nodeId) {
-      return data.keys().hasAll([
+      let k = data.keys();
+      return k.hasAll([
           'id', 'spaceId', 'collectionId', 'rootLoopId', 'parentId', 'depth',
           'nodeType', 'title', 'url', 'source', 'imageUrl', 'price', 'currency',
           'notes', 'specs', 'decisionStatus', 'decisionReason', 'decidedBy',
           'decidedByName', 'decidedAt', 'sharerId', 'sharerName', 'messageCount',
           'pendingRequestCount', 'needsResponseFrom', 'reminderAt', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
+        && k.hasOnly([
           'id', 'spaceId', 'collectionId', 'rootLoopId', 'parentId', 'depth',
           'nodeType', 'title', 'url', 'source', 'imageUrl', 'price', 'currency',
           'notes', 'specs', 'decisionStatus', 'decisionReason', 'decidedBy',
@@ -235,23 +292,23 @@ service cloud.firestore {
         ])
         && (!('visibility' in data) || isValidVisibility(data.visibility))
         && (!('sharedWithUids' in data) || isValidUidList(data.sharedWithUids))
-        && (!('mediaItems' in data) || (data.mediaItems is list && data.mediaItems.size() <= 20))
+        && (!('mediaItems' in data) || isValidMediaItems(data.mediaItems))
         && data.id == nodeId
         && data.spaceId == spaceId
         && data.collectionId is string && data.collectionId.size() <= 128
         && isValidId(data.rootLoopId)
         && data.parentId is string && data.parentId.size() <= 128
         && data.depth is int && data.depth >= 0 && data.depth <= 6
-        && (data.nodeType == 'loop' || data.nodeType == 'alternative' || data.nodeType == 'variant' || data.nodeType == 'subtopic')
+        && data.nodeType.matches('^(loop|alternative|variant|subtopic)$')
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
-        && data.url is string && data.url.size() <= 1000
+        && (data.url == '' || isSafeHttpUrlRule(data.url))
         && data.source is string && data.source.size() <= 120
-        && data.imageUrl is string && data.imageUrl.size() <= 1000
+        && (data.imageUrl == '' || isSafeMediaUrlRule(data.imageUrl))
         && data.price is string && data.price.size() <= 40
         && data.currency is string && data.currency.size() <= 12
         && data.notes is string && data.notes.size() <= 2000
         && data.specs is map && data.specs.size() <= 10
-        && (data.decisionStatus == 'exploring' || data.decisionStatus == 'shortlisted' || data.decisionStatus == 'selected' || data.decisionStatus == 'rejected' || data.decisionStatus == 'postponed' || data.decisionStatus == 'finalized')
+        && data.decisionStatus.matches('^(exploring|shortlisted|selected|rejected|postponed|finalized)$')
         && data.decisionReason is string && data.decisionReason.size() <= 500
         && data.decidedBy is string && data.decidedBy.size() <= 128
         && data.decidedByName is string && data.decidedByName.size() <= 100
@@ -264,6 +321,37 @@ service cloud.firestore {
         && data.reminderAt is string && data.reminderAt.size() <= 40
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidLoopNodeUpdate(spaceId, nodeId) {
+      let next = request.resource.data;
+      let prev = resource.data;
+      let affected = next.diff(prev).affectedKeys();
+      return isValidLoopNode(next, spaceId, nodeId)
+        && isSpaceEditor(spaceId)
+        && next.id == prev.id
+        && next.spaceId == prev.spaceId
+        && next.rootLoopId == prev.rootLoopId
+        && next.parentId == prev.parentId
+        && next.depth == prev.depth
+        && next.nodeType == prev.nodeType
+        && next.sharerId == prev.sharerId
+        && next.sharerName == prev.sharerName
+        && next.createdAt == prev.createdAt
+        && next.updatedAt == request.time
+        && (prev.decisionStatus != 'finalized' || isSpaceOwner(spaceId))
+        && (
+          affected.hasOnly(['title', 'url', 'source', 'imageUrl', 'price', 'currency', 'notes', 'specs', 'collectionId', 'reminderAt', 'needsResponseFrom', 'visibility', 'sharedWithUids', 'mediaItems', 'updatedAt'])
+          || (
+            affected.hasOnly(['decisionStatus', 'decisionReason', 'decidedBy', 'decidedByName', 'decidedAt', 'messageCount', 'updatedAt'])
+            && next.decidedBy == request.auth.uid
+            && next.messageCount >= prev.messageCount
+          )
+          || (
+            affected.hasOnly(['messageCount', 'pendingRequestCount', 'needsResponseFrom', 'updatedAt'])
+            && next.messageCount >= prev.messageCount
+          )
+        );
     }
 
     function isValidBranchMessage(data, spaceId, nodeId, messageId) {
@@ -285,7 +373,7 @@ service cloud.firestore {
         && isValidId(data.rootLoopId)
         && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
-        && data.authorPhoto is string && data.authorPhoto.size() <= 500
+        && isSafePhotoUrlRule(data.authorPhoto)
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
         && (data.messageType == 'comment' || data.messageType == 'request' || data.messageType == 'decision_event')
         && data.replyToId is string && data.replyToId.size() <= 128
@@ -354,12 +442,12 @@ service cloud.firestore {
         && data.channelId == channelId
         && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
-        && data.authorPhoto is string && data.authorPhoto.size() <= 500
+        && isSafePhotoUrlRule(data.authorPhoto)
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
         && (data.messageKind == 'text' || data.messageKind == 'code' || data.messageKind == 'item' || data.messageKind == 'image')
         && data.codeLanguage is string && data.codeLanguage.size() <= 24
         && data.attachmentTitle is string && data.attachmentTitle.size() <= 160
-        && data.attachmentUrl is string && data.attachmentUrl.size() <= 1000
+        && (data.attachmentUrl == '' || isSafeMediaUrlRule(data.attachmentUrl))
         && data.attachmentRefId is string && data.attachmentRefId.size() <= 128
         && (data.attachmentRefKind == '' || data.attachmentRefKind == 'node' || data.attachmentRefKind == 'collection')
         && data.replyToId is string && data.replyToId.size() <= 128
@@ -382,8 +470,8 @@ service cloud.firestore {
         && chatId == (data.uidA + '__' + data.uidB)
         && data.nameA is string && data.nameA.size() >= 1 && data.nameA.size() <= 100
         && data.nameB is string && data.nameB.size() >= 1 && data.nameB.size() <= 100
-        && data.photoA is string && data.photoA.size() <= 500
-        && data.photoB is string && data.photoB.size() <= 500
+        && isSafePhotoUrlRule(data.photoA)
+        && isSafePhotoUrlRule(data.photoB)
         && data.lastMessageText is string && data.lastMessageText.size() <= 200
         && data.lastMessageAuthor is string && data.lastMessageAuthor.size() <= 100
         && (!('lastMessageAt' in data) || data.lastMessageAt == null || data.lastMessageAt is timestamp)
@@ -408,12 +496,12 @@ service cloud.firestore {
         && data.chatId == chatId
         && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
-        && data.authorPhoto is string && data.authorPhoto.size() <= 500
+        && isSafePhotoUrlRule(data.authorPhoto)
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
         && (data.messageKind == 'text' || data.messageKind == 'code' || data.messageKind == 'item' || data.messageKind == 'image')
         && data.codeLanguage is string && data.codeLanguage.size() <= 24
         && data.attachmentTitle is string && data.attachmentTitle.size() <= 160
-        && data.attachmentUrl is string && data.attachmentUrl.size() <= 1000
+        && (data.attachmentUrl == '' || isSafeMediaUrlRule(data.attachmentUrl))
         && data.attachmentRefId is string && data.attachmentRefId.size() <= 128
         && (data.attachmentRefKind == '' || data.attachmentRefKind == 'node' || data.attachmentRefKind == 'collection')
         && data.replyToId is string && data.replyToId.size() <= 128
@@ -577,7 +665,12 @@ service cloud.firestore {
 
     // 4. Space Invites
     match /spaceInvites/{inviteCode} {
-      allow get: if isSignedIn() && isValidInviteId(inviteCode);
+      allow get: if isSignedIn() && isValidInviteId(inviteCode)
+        && (
+          existing().invitedEmail == ''
+          || existing().createdBy == request.auth.uid
+          || (isVerified() && existing().invitedEmail == request.auth.token.email)
+        );
       allow list: if isSignedIn() && resource.data.createdBy == request.auth.uid;
       allow create: if isSignedIn() && isValidInviteId(inviteCode)
         && isValidInvite(incoming(), inviteCode)
@@ -622,8 +715,8 @@ service cloud.firestore {
 
       // 5a. Space Members
       match /members/{memberId} {
-        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(memberId) && (isSpaceMember(spaceId) || isPublicSpace(spaceId));
-        allow list: if isSignedIn() && (isSpaceMember(spaceId) || isPublicSpace(spaceId));
+        allow get: if isSignedIn() && isValidId(spaceId) && isValidId(memberId) && isSpaceMember(spaceId);
+        allow list: if isSignedIn() && isSpaceMember(spaceId);
         allow create: if isSignedIn() && isValidId(spaceId) && isValidId(memberId)
           && isValidSpaceMember(incoming(), memberId)
           && incoming().joinedAt == request.time
@@ -655,6 +748,7 @@ service cloud.firestore {
             (
               memberId == request.auth.uid
               && isValidInviteId(incoming().inviteCode)
+              && get(/databases/$(database)/documents/spaces/$(spaceId)).data.visibility != 'private'
               && exists(/databases/$(database)/documents/spaceInvites/$(incoming().inviteCode))
               && get(/databases/$(database)/documents/spaceInvites/$(incoming().inviteCode)).data.active == true
               && get(/databases/$(database)/documents/spaceInvites/$(incoming().inviteCode)).data.spaceId == spaceId
@@ -685,10 +779,10 @@ service cloud.firestore {
             isSpaceMember(spaceId)
             || (
               isPublicSpace(spaceId)
-              && (!('visibility' in existing()) || existing().visibility != 'private')
+              && (!('visibility' in existing()) || existing().visibility == 'public')
             )
           );
-        allow list: if isSignedIn() && (isSpaceMember(spaceId) || isPublicSpace(spaceId));
+        allow list: if isSignedIn() && (isSpaceMember(spaceId) || (isPublicSpace(spaceId) && resource.data.visibility == 'public'));
         allow create: if isSignedIn() && isValidId(spaceId) && isValidId(collectionId)
           && isValidCollection(incoming(), spaceId, collectionId)
           && incoming().createdBy == request.auth.uid
@@ -712,10 +806,10 @@ service cloud.firestore {
             isSpaceMember(spaceId)
             || (
               isPublicSpace(spaceId)
-              && (!('visibility' in existing()) || existing().visibility != 'private')
+              && (!('visibility' in existing()) || existing().visibility == 'public')
             )
           );
-        allow list: if isSignedIn() && (isSpaceMember(spaceId) || isPublicSpace(spaceId));
+        allow list: if isSignedIn() && (isSpaceMember(spaceId) || (isPublicSpace(spaceId) && resource.data.visibility == 'public'));
         allow create: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId)
           && isValidLoopNode(incoming(), spaceId, nodeId)
           && incoming().sharerId == request.auth.uid
@@ -735,39 +829,7 @@ service cloud.firestore {
             )
           );
         allow update: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId)
-          && isValidLoopNode(incoming(), spaceId, nodeId)
-          && isSpaceEditor(spaceId)
-          && incoming().id == existing().id
-          && incoming().spaceId == existing().spaceId
-          && incoming().rootLoopId == existing().rootLoopId
-          && incoming().parentId == existing().parentId
-          && incoming().depth == existing().depth
-          && incoming().nodeType == existing().nodeType
-          && incoming().sharerId == existing().sharerId
-          && incoming().sharerName == existing().sharerName
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && (
-            existing().decisionStatus != 'finalized' || isSpaceOwner(spaceId)
-          )
-          && (
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'url', 'source', 'imageUrl', 'price', 'currency', 'notes', 'specs', 'collectionId', 'reminderAt', 'needsResponseFrom', 'visibility', 'sharedWithUids', 'mediaItems', 'updatedAt'])
-            ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'sharedWithUids', 'updatedAt'])
-            ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['mediaItems', 'updatedAt'])
-            ||
-            (
-              incoming().diff(existing()).affectedKeys().hasOnly(['decisionStatus', 'decisionReason', 'decidedBy', 'decidedByName', 'decidedAt', 'messageCount', 'updatedAt'])
-              && incoming().decidedBy == request.auth.uid
-              && incoming().messageCount >= existing().messageCount
-            )
-            ||
-            (
-              incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'pendingRequestCount', 'needsResponseFrom', 'updatedAt'])
-              && incoming().messageCount >= existing().messageCount
-            )
-          );
+          && isValidLoopNodeUpdate(spaceId, nodeId);
         allow delete: if isSignedIn() && isValidId(spaceId) && isValidId(nodeId)
           && (isSpaceOwner(spaceId) || (isSpaceEditor(spaceId) && existing().sharerId == request.auth.uid && existing().messageCount == 0));
 

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BarChart3,
   Bell,
   Check,
   CheckCircle2,
@@ -29,21 +30,29 @@ import {
   type AdvancedFilterState,
 } from '../utils/filterEngine';
 import { formatTimestamp } from '../utils/urlSafety';
-import { parseNumericPrice } from './LiveWorkspaceCharts';
+import { parseNumericPrice } from '../utils/price';
 import { DecisionStatusLabel } from './StatusIndicator';
 import type { ProfileTarget } from './UserProfilePanel';
+import { InsightsWidgetBody } from './insights/InsightsWidgetCatalog';
 import {
   DEFAULT_INSIGHTS_LAYOUT,
-  InsightsWidgetBody,
   WIDGET_CATALOG,
+  type CustomInsightChartConfig,
   type InsightsWidgetId,
   type WidgetColSpan,
   type WidgetLayoutItem,
   type WidgetRowSpan,
-} from './insights/InsightsWidgetCatalog';
+} from './insights/widgetCatalogMeta';
 import { NotionFilterButton } from './ui/AdvancedFilterBar';
 
+const CreateInsightChartModal = lazy(() =>
+  import('./insights/CreateInsightChartModal').then((m) => ({
+    default: m.CreateInsightChartModal,
+  }))
+);
+
 const LAYOUT_STORAGE_KEY = 'wishloop_insights_layout_v2';
+const CUSTOM_CHARTS_STORAGE_KEY = 'wishloop_insights_custom_charts_v1';
 
 const COL_SPAN_CLASS: Record<WidgetColSpan, string> = {
   3: 'lg:col-span-3',
@@ -112,8 +121,23 @@ export function InsightsView({
     return DEFAULT_INSIGHTS_LAYOUT;
   });
 
+  const [customCharts, setCustomCharts] = useState<CustomInsightChartConfig[]>(() => {
+    try {
+      const raw = localStorage.getItem(CUSTOM_CHARTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CustomInsightChartConfig[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore parse failure
+    }
+    return [];
+  });
+
   const [layoutMode, setLayoutMode] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [chartStudioOpen, setChartStudioOpen] = useState(false);
+  const [editingCustomChart, setEditingCustomChart] = useState<CustomInsightChartConfig | null>(null);
   const [draggingId, setDraggingId] = useState<InsightsWidgetId | null>(null);
   const addPopoverRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -125,6 +149,14 @@ export function InsightsView({
       // Ignore quota error
     }
   }, [layout]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CUSTOM_CHARTS_STORAGE_KEY, JSON.stringify(customCharts));
+    } catch {
+      // Ignore quota error
+    }
+  }, [customCharts]);
 
   useEffect(() => {
     if (!addMenuOpen) return;
@@ -217,10 +249,24 @@ export function InsightsView({
     [globalNodes]
   );
 
-  const catalogById = useMemo(
-    () => new Map(WIDGET_CATALOG.map((w) => [w.id, w])),
-    []
-  );
+  const catalogById = useMemo(() => {
+    const entries = WIDGET_CATALOG.map((w) => [w.id as InsightsWidgetId, w] as const);
+    for (const c of customCharts) {
+      entries.push([
+        `custom:${c.id}`,
+        {
+          id: `custom:${c.id}` as never,
+          title: c.title,
+          subtitle: c.subtitle || `${c.chartType} · ${c.dimension}`,
+          kind: 'Chart' as const,
+          icon: BarChart3,
+          defaultColSpan: c.defaultColSpan || 6,
+          defaultRowSpan: 2,
+        },
+      ]);
+    }
+    return new Map(entries);
+  }, [customCharts]);
   const activeWidgetIds = useMemo(() => new Set(layout.map((l) => l.id)), [layout]);
 
   const addWidget = (id: InsightsWidgetId) => {
@@ -231,6 +277,27 @@ export function InsightsView({
       return [...prev, { id, colSpan: entry.defaultColSpan, rowSpan: entry.defaultRowSpan }];
     });
     setAddMenuOpen(false);
+  };
+
+  const handleSaveCustomChart = (config: CustomInsightChartConfig) => {
+    setCustomCharts((prev) => {
+      const exists = prev.some((c) => c.id === config.id);
+      return exists ? prev.map((c) => (c.id === config.id ? config : c)) : [config, ...prev];
+    });
+    const widgetId: InsightsWidgetId = `custom:${config.id}`;
+    setLayout((prev) => {
+      const exists = prev.some((w) => w.id === widgetId);
+      if (exists) {
+        return prev.map((w) => (w.id === widgetId ? { ...w, colSpan: config.defaultColSpan } : w));
+      }
+      return [{ id: widgetId, colSpan: config.defaultColSpan, rowSpan: 2 }, ...prev];
+    });
+    setEditingCustomChart(null);
+  };
+
+  const deleteCustomChart = (customId: string) => {
+    setCustomCharts((prev) => prev.filter((c) => c.id !== customId));
+    setLayout((prev) => prev.filter((w) => w.id !== `custom:${customId}`));
   };
 
   const removeWidget = (id: InsightsWidgetId) => {
@@ -354,7 +421,7 @@ export function InsightsView({
             Insights &amp; Action Kanban
           </h1>
           <span className="font-mono text-xs text-zinc-400 tabular-nums">
-            {layout.length}/10 widgets
+            {layout.length}/{WIDGET_CATALOG.length + customCharts.length} widgets
           </span>
         </div>
 
@@ -368,6 +435,21 @@ export function InsightsView({
               align="right"
             />
           )}
+
+          {/* Create Custom Chart Studio Trigger */}
+          <button
+            type="button"
+            onClick={() => {
+              setEditingCustomChart(null);
+              setChartStudioOpen(true);
+            }}
+            title="Create custom chart"
+            aria-label="Create custom chart"
+            className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-white/12 bg-white dark:bg-[#080808] text-zinc-700 dark:text-zinc-200 hover:border-[#FF2469]/50 hover:text-[#E11D58] dark:hover:text-[#FF5C8D] inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0"
+          >
+            <BarChart3 className="w-3.5 h-3.5 text-[#FF2469]" />
+            <span className="hidden sm:inline">Create chart</span>
+          </button>
 
           {/* + Add Widget Catalog Popover */}
           <div ref={addPopoverRef} className="relative">
@@ -390,7 +472,7 @@ export function InsightsView({
               <div className="absolute right-0 top-full mt-2 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0B0B0E] shadow-xl p-3 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                    Insight Catalog ({WIDGET_CATALOG.length})
+                    Insight Catalog ({WIDGET_CATALOG.length + customCharts.length})
                   </span>
                   <button
                     type="button"
@@ -401,7 +483,86 @@ export function InsightsView({
                   </button>
                 </div>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    setEditingCustomChart(null);
+                    setChartStudioOpen(true);
+                  }}
+                  className="w-full flex items-center justify-center gap-1.5 h-8 rounded-lg bg-[#FF2469] text-white text-xs font-semibold hover:bg-[#E11D58] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Build Custom Chart</span>
+                </button>
+
                 <div className="max-h-80 overflow-y-auto saasto-scrollbar space-y-1 pr-0.5">
+                  {customCharts.length > 0 && (
+                    <div className="px-2 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Custom Charts ({customCharts.length})
+                    </div>
+                  )}
+                  {customCharts.map((cc) => {
+                    const cId: InsightsWidgetId = `custom:${cc.id}`;
+                    const active = activeWidgetIds.has(cId);
+                    return (
+                      <div
+                        key={cId}
+                        className={`flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg transition-colors ${
+                          active
+                            ? 'bg-rose-50/70 dark:bg-[#FF2469]/12 border border-[#FF2469]/30'
+                            : 'hover:bg-zinc-50 dark:hover:bg-white/5 border border-transparent'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => (active ? removeWidget(cId) : addWidget(cId))}
+                          className="flex-1 flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                        >
+                          <span className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-white/5 flex items-center justify-center shrink-0">
+                            <BarChart3 className="w-3.5 h-3.5 text-[#FF2469]" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-zinc-900 dark:text-white truncate">
+                              {cc.title}
+                            </div>
+                            <div className="text-[11px] text-zinc-400 truncate">
+                              Custom · {cc.chartType}
+                            </div>
+                          </div>
+                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAddMenuOpen(false);
+                              setEditingCustomChart(cc);
+                              setChartStudioOpen(true);
+                            }}
+                            aria-label={`Edit ${cc.title}`}
+                            className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteCustomChart(cc.id)}
+                            aria-label={`Delete ${cc.title}`}
+                            className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-rose-500 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {customCharts.length > 0 && (
+                    <div className="px-2 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Built-in Catalog ({WIDGET_CATALOG.length})
+                    </div>
+                  )}
+
                   {WIDGET_CATALOG.map((entry) => {
                     const Icon = entry.icon;
                     const active = activeWidgetIds.has(entry.id);
@@ -616,6 +777,24 @@ export function InsightsView({
                       >
                         <ArrowRight className="w-3 h-3" />
                       </button>
+                      {item.id.startsWith('custom:') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const customObj = customCharts.find(
+                              (c) => `custom:${c.id}` === item.id
+                            );
+                            if (customObj) {
+                              setEditingCustomChart(customObj);
+                              setChartStudioOpen(true);
+                            }
+                          }}
+                          aria-label={`Edit ${meta.title}`}
+                          className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => removeWidget(item.id)}
@@ -639,6 +818,7 @@ export function InsightsView({
                       decisions,
                       globalMessages,
                       theme,
+                      customCharts,
                       onJumpToNode,
                       onOpenProfile,
                     }}
@@ -883,6 +1063,22 @@ export function InsightsView({
           </section>
         </div>
       </div>
+      {/* Chart Creation Studio Popup */}
+      <Suspense fallback={null}>
+        <CreateInsightChartModal
+          open={chartStudioOpen}
+          initialConfig={editingCustomChart}
+          spaceNodes={spaceNodes}
+          collections={collections}
+          members={members}
+          theme={theme}
+          onClose={() => {
+            setChartStudioOpen(false);
+            setEditingCustomChart(null);
+          }}
+          onSave={handleSaveCustomChart}
+        />
+      </Suspense>
     </div>
   );
 }

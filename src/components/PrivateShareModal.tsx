@@ -3,6 +3,7 @@ import { Check, Folder, Link2, Loader2, Search, Send, Users, X } from 'lucide-re
 import type { ShareablePerson } from './VisibilityControl';
 import { UserAvatar } from './ui/UserAvatar';
 import { IconButton } from './ui/WorkspacePrimitives';
+import { toUserFacingError } from '../utils/safeErrors.ts';
 
 export interface PrivateShareModalProps {
   open: boolean;
@@ -76,7 +77,7 @@ export function PrivateShareModal({
       await onConfirmShare(selectedUids, note.trim());
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send privately.');
+      setError(toUserFacingError(err, 'Could not send privately.'));
     } finally {
       setSaving(false);
     }

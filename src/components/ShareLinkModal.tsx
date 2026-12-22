@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Copy,
-  ExternalLink,
+  ClipboardPaste,
+  FileText,
   Folder,
   Globe,
   ImagePlus,
@@ -18,16 +15,17 @@ import {
   X,
 } from 'lucide-react';
 import { extractUrlMetadata, uploadMediaFile } from '../services/wishloopService';
+import { toUserFacingError } from '../utils/safeErrors.ts';
 import type { CollectionItem, LoopNode, NodeType, SpaceMember } from '../types/wishloop';
 import { NODE_TYPE_LABELS } from '../types/wishloop';
 import {
   extractDomain,
   extractFirstHttpUrl,
   formatPriceDisplay,
-  sanitizeExternalHref,
 } from '../utils/urlSafety';
 import { SmartImage } from './SmartImage';
 import { CustomSelect } from './ui/CustomSelect';
+import { FolderTreePicker, getFolderPathLabel } from './ui/FolderTreePicker';
 import { IconButton } from './ui/WorkspacePrimitives';
 
 interface ShareLinkModalProps {
@@ -67,7 +65,6 @@ export function ShareLinkModal({
   onClose,
   onSubmit,
 }: ShareLinkModalProps) {
-  const [step, setStep] = useState<'details' | 'verify'>('details');
   const [showMore, setShowMore] = useState(false);
 
   const [url, setUrl] = useState('');
@@ -89,16 +86,16 @@ export function ShareLinkModal({
   const [extractionMethod, setExtractionMethod] = useState('');
   const [previewSource, setPreviewSource] = useState<'live' | 'oembed' | 'slug' | 'blocked' | null>(null);
   const [extractNotice, setExtractNotice] = useState('');
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   const lastFetchedRef = useRef('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderPickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setStep('details');
     setError('');
     setExtractNotice('');
     setPreviewSource(null);
@@ -106,7 +103,7 @@ export function ShareLinkModal({
     setImageCandidates([]);
     setUploadingMedia(false);
     setDragActive(false);
-    setCopiedLink(false);
+    setFolderPickerOpen(false);
     lastFetchedRef.current = '';
 
     if (mode === 'edit' && editingNode) {
@@ -142,11 +139,30 @@ export function ShareLinkModal({
   useEffect(() => {
     if (!open) return;
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (folderPickerOpen) {
+          setFolderPickerOpen(false);
+        } else {
+          onClose();
+        }
+      }
+    };
+    const onOutsideClick = (e: MouseEvent) => {
+      if (
+        folderPickerOpen &&
+        folderPickerRef.current &&
+        !folderPickerRef.current.contains(e.target as Node)
+      ) {
+        setFolderPickerOpen(false);
+      }
     };
     window.addEventListener('keydown', onEsc);
-    return () => window.removeEventListener('keydown', onEsc);
-  }, [open, onClose]);
+    window.addEventListener('mousedown', onOutsideClick);
+    return () => {
+      window.removeEventListener('keydown', onEsc);
+      window.removeEventListener('mousedown', onOutsideClick);
+    };
+  }, [open, onClose, folderPickerOpen]);
 
   if (!open) return null;
 
@@ -194,9 +210,7 @@ export function ShareLinkModal({
       setPreviewSource('blocked');
       setExtractionMethod('');
       setExtractNotice(
-        err instanceof Error
-          ? `${err.message} You can still fill in details or upload media manually.`
-          : 'Could not reach this link automatically. Enter details or upload media manually.'
+        `${toUserFacingError(err, 'Could not reach this link automatically.')} You can still fill in details or upload media manually.`
       );
     } finally {
       setExtracting(false);
@@ -230,7 +244,7 @@ export function ShareLinkModal({
       setExtractNotice(`${uploaded.mediaKind === 'video' ? 'Video' : 'Image'} uploaded and attached.`);
       if (!previewSource) setPreviewSource('live');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upload media file.');
+      setError(toUserFacingError(err, 'Failed to upload media file.'));
     } finally {
       setUploadingMedia(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -261,10 +275,27 @@ export function ShareLinkModal({
     }
   };
 
+  const handleClipboardPasteClick = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      const extracted = extractFirstHttpUrl(text || '');
+      if (extracted && /^https?:\/\//i.test(extracted)) {
+        setUrl(extracted);
+        await runExtract(extracted);
+      } else if (text?.trim()) {
+        setUrl(text.trim());
+        await runExtract(text.trim());
+      } else {
+        setError('Clipboard is empty. Copy a link and tap Paste again.');
+      }
+    } catch {
+      setError('Clipboard access blocked. Paste directly into the link box.');
+    }
+  };
+
   const handleSave = async () => {
     if (!title.trim()) {
       setError('Please add a title before saving.');
-      setStep('details');
       return;
     }
     setError('');
@@ -291,7 +322,7 @@ export function ShareLinkModal({
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save item.');
+      setError(toUserFacingError(err, 'Failed to save item.'));
     } finally {
       setSaving(false);
     }
@@ -304,41 +335,22 @@ export function ShareLinkModal({
         await runExtract(url);
         return;
       }
-      setError('Please enter a title or fetch a link preview.');
+      setError('Please paste a link or enter a title.');
       return;
     }
     setError('');
-    if (mode === 'create' && step === 'details') {
-      setStep('verify');
-      return;
-    }
     await handleSave();
   };
 
-  const safeHref = sanitizeExternalHref(extractFirstHttpUrl(url));
   const selectedCollection = collections.find((c) => c.id === collectionId);
-  const displaySource = source.trim() || extractDomain(safeHref) || 'Link';
+  const displaySource = source.trim() || extractDomain(extractFirstHttpUrl(url)) || 'Link';
   const displayPrice = formatPriceDisplay(price, currency);
-  const filledSpecs = specRows.filter((r) => r.key.trim() && r.value.trim());
-
-  const handleCopyLink = async () => {
-    if (!safeHref) return;
-    try {
-      await navigator.clipboard.writeText(safeHref);
-      setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 1600);
-    } catch {
-      // Clipboard may be blocked
-    }
-  };
 
   const heading =
     mode === 'edit'
       ? `Edit ${NODE_TYPE_LABELS[nodeType]}`
-      : step === 'verify'
-      ? 'Verify & Share'
       : nodeType === 'loop'
-      ? 'Add Link'
+      ? 'Quick Add Link'
       : `Add ${NODE_TYPE_LABELS[nodeType]}`;
 
   return (
@@ -359,57 +371,58 @@ export function ShareLinkModal({
             <h2 className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
               {heading}
             </h2>
-            {mode === 'create' ? (
-              <div className="flex items-center gap-2 mt-0.5 text-[11px] font-medium">
-                <span className={step === 'details' ? 'text-[#FF2469]' : 'text-zinc-400'}>
-                  1. Link &amp; details
-                </span>
-                <span className="text-zinc-300 dark:text-zinc-600">·</span>
-                <span className={step === 'verify' ? 'text-[#FF2469]' : 'text-zinc-400'}>
-                  2. Verify
-                </span>
-              </div>
-            ) : parentNode ? (
+            {parentNode && (
               <p className="text-[11px] text-zinc-400 truncate">Inside: {parentNode.title}</p>
-            ) : null}
+            )}
           </div>
           <IconButton label="Close modal" size="sm" tone="ghost" onClick={onClose}>
             <X className="w-4 h-4" />
           </IconButton>
         </div>
 
-        {/* STEP 1: Minimal Add Form */}
-        {step === 'details' && (
-          <form
-            onSubmit={handlePrimarySubmit}
-            className="p-5 space-y-4 max-h-[78vh] overflow-y-auto saasto-scrollbar"
-          >
-            {/* Paste URL + Auto Fetch */}
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1 min-w-0">
-                  <Globe className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    autoFocus={mode === 'create'}
-                    value={url}
-                    onPaste={handlePasteUrl}
-                    onChange={(e) => setUrl(e.target.value)}
-                    placeholder="Paste any product or web link..."
-                    aria-label="Website link URL"
-                    className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-zinc-200 dark:border-white/15 bg-zinc-50 dark:bg-[#0D0D11] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-[#FF2469]/25 focus:border-[#FF2469]"
-                  />
-                </div>
+        {/* Single-Stage Quick Access Link Form */}
+        <form
+          onSubmit={handlePrimarySubmit}
+          className="p-5 space-y-4 max-h-[82vh] overflow-y-auto saasto-scrollbar"
+        >
+          {/* Paste URL + One-Click Paste & Auto Fetch */}
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Globe className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  autoFocus={mode === 'create'}
+                  value={url}
+                  onPaste={handlePasteUrl}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="Paste any product or web link..."
+                  aria-label="Website link URL"
+                  className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-zinc-200 dark:border-white/15 bg-zinc-50 dark:bg-[#0D0D11] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-[#FF2469]/25 focus:border-[#FF2469]"
+                />
+              </div>
+              {url.trim() ? (
                 <button
                   type="button"
                   onClick={() => void runExtract(url)}
-                  disabled={extracting || !url.trim()}
+                  disabled={extracting}
                   className="h-9 px-3.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-white/5 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/10 disabled:opacity-45 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   {extracting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   {extracting ? 'Fetching' : 'Fetch'}
                 </button>
-              </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleClipboardPasteClick()}
+                  disabled={extracting}
+                  className="h-9 px-3.5 text-xs font-medium rounded-lg border border-[#FF2469]/40 bg-rose-50/70 dark:bg-[#FF2469]/12 text-[#E11D58] dark:text-[#FF5C8D] hover:bg-rose-100/70 dark:hover:bg-[#FF2469]/20 disabled:opacity-45 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>Paste link</span>
+                </button>
+              )}
+            </div>
               {extractNotice && (
                 <p
                   className={`text-[11px] leading-snug ${
@@ -614,26 +627,49 @@ export function ShareLinkModal({
                 </div>
               </div>
 
-              <div className="space-y-1">
+              <div ref={folderPickerRef} className="space-y-1 relative">
                 <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
                   Folder / Page
                 </label>
-                <CustomSelect
-                  ariaLabel="Select folder or page"
-                  value={collectionId}
-                  fullWidth
-                  size="md"
-                  icon={<Folder className="w-3.5 h-3.5" />}
-                  options={[
-                    { value: '', label: 'Uncategorized' },
-                    ...collections.map((c) => ({
-                      value: c.id,
-                      label: c.title,
-                      description: c.kind === 'page' ? 'Page' : 'Folder',
-                    })),
-                  ]}
-                  onChange={setCollectionId}
-                />
+                <button
+                  type="button"
+                  aria-label="Select folder or page"
+                  aria-expanded={folderPickerOpen}
+                  onClick={() => setFolderPickerOpen((prev) => !prev)}
+                  className="w-full h-9 px-2.5 text-xs rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0D0D11] text-zinc-900 dark:text-zinc-100 hover:border-zinc-300 dark:hover:border-white/25 focus:outline-none focus:border-[#FF2469] flex items-center gap-1.5 cursor-pointer"
+                >
+                  {selectedCollection?.kind === 'page' ? (
+                    <FileText className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  ) : (
+                    <Folder className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {collectionId
+                      ? getFolderPathLabel(collectionId, collections, 'Uncategorized').replace(
+                          /^Uncategorized \/ /,
+                          ''
+                        )
+                      : 'Uncategorized'}
+                  </span>
+                </button>
+                {folderPickerOpen && (
+                  <div className="absolute left-0 right-0 bottom-full mb-1.5 z-50 rounded-xl border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0E0E13] shadow-2xl p-2">
+                    <FolderTreePicker
+                      collections={collections}
+                      spaceName="Uncategorized"
+                      rootLabel="Uncategorized"
+                      allowRoot
+                      includePages
+                      value={collectionId}
+                      onChange={(nextId) => {
+                        setCollectionId(nextId);
+                        setFolderPickerOpen(false);
+                      }}
+                      ariaLabel="Select hierarchical folder or page"
+                      maxHeightClass="max-h-48"
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
@@ -803,144 +839,10 @@ export function ShareLinkModal({
                 className="h-9 px-4 text-xs font-semibold rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {mode === 'edit' ? (
-                  'Save Changes'
-                ) : (
-                  <>
-                    <span>Continue</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </>
-                )}
+                <span>{mode === 'edit' ? 'Save Changes' : 'Add Link'}</span>
               </button>
             </div>
           </form>
-        )}
-
-        {/* STEP 2: Final Verify & Share Card Stage */}
-        {step === 'verify' && (
-          <div className="p-5 space-y-4">
-            <div className="rounded-xl border border-zinc-200 dark:border-white/12 overflow-hidden bg-zinc-50/40 dark:bg-[#0E0E12]">
-              <SmartImage
-                src={imageUrl}
-                alt={title || displaySource}
-                source={displaySource}
-                nodeType={nodeType}
-                fit="contain"
-                className="w-full h-44 border-b border-zinc-200/80 dark:border-white/10 bg-white dark:bg-[#111116]"
-              />
-              <div className="p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="text-zinc-500 dark:text-zinc-400 truncate font-medium">
-                    {displaySource}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 font-medium shrink-0 ${
-                      previewSource === 'live' || previewSource === 'oembed'
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-zinc-500 dark:text-zinc-400'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    {previewSource === 'live' || previewSource === 'oembed'
-                      ? 'Preview verified'
-                      : previewSource === 'slug' || previewSource === 'blocked'
-                      ? 'Ready (manual details)'
-                      : 'Ready to save'}
-                  </span>
-                </div>
-
-                <h3 className="text-sm font-semibold text-zinc-900 dark:text-white leading-snug">
-                  {title}
-                </h3>
-
-                {extractionMethod && (
-                  <p className="text-[10px] text-zinc-400 truncate" title={extractionMethod}>
-                    Method: {extractionMethod}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                  {displayPrice && (
-                    <span className="font-mono font-semibold text-[#E11D58] dark:text-[#FF5C8D] tabular-nums">
-                      {displayPrice}
-                    </span>
-                  )}
-                  <span className="text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1">
-                    <Folder className="w-3 h-3" />
-                    {selectedCollection ? selectedCollection.title : 'Uncategorized'}
-                  </span>
-                  {reminderAt && (
-                    <span className="text-zinc-400 font-mono text-[11px]">Due {reminderAt}</span>
-                  )}
-                </div>
-
-                {notes.trim() && (
-                  <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed line-clamp-3">
-                    {notes.trim()}
-                  </p>
-                )}
-
-                {filledSpecs.length > 0 && (
-                  <div className="pt-2 border-t border-zinc-200/70 dark:border-white/10 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-                    {filledSpecs.slice(0, 4).map((sp, i) => (
-                      <div key={i} className="truncate">
-                        <span className="text-zinc-400">{sp.key}: </span>
-                        <span className="text-zinc-700 dark:text-zinc-200 font-medium">{sp.value}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {safeHref && (
-                  <div className="pt-2 border-t border-zinc-200/70 dark:border-white/10 flex items-center justify-between gap-2">
-                    <a
-                      href={safeHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[11px] font-medium text-zinc-500 hover:text-[#FF2469] truncate inline-flex items-center gap-1 min-w-0"
-                    >
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{safeHref}</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyLink()}
-                      className="h-7 px-2.5 rounded-lg border border-zinc-200 dark:border-white/12 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/10 inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                    >
-                      {copiedLink ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                      {copiedLink ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {error && (
-              <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">{error}</p>
-            )}
-
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-white/10">
-              <button
-                type="button"
-                onClick={() => setStep('details')}
-                disabled={saving}
-                className="h-9 px-3.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/15 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/5 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void handleSave()}
-                className="h-9 px-5 text-xs font-semibold rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Confirm &amp; Add
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

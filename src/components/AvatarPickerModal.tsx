@@ -6,6 +6,8 @@ import {
   encodeDiceBearAvatar,
   generateDiceBearDataUri,
   generateRandomAvatarSeeds,
+  isDiceBearStyleLoaded,
+  loadDiceBearStyle,
   parseDiceBearAvatar,
   type DiceBearStyleId,
 } from '../utils/avatar';
@@ -35,6 +37,7 @@ export function AvatarPickerModal({
     currentPhotoUrl || encodeDiceBearAvatar('lorelei', DEFAULT_AVATAR_SEEDS[0])
   );
   const [customSeed, setCustomSeed] = useState<string>(initialParsed?.seed || '');
+  const [styleRevision, setStyleRevision] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -51,6 +54,27 @@ export function AvatarPickerModal({
 
   useEffect(() => {
     if (!open) return;
+    const parsedSelected = parseDiceBearAvatar(selectedRef);
+    const stylesToLoad = new Set<DiceBearStyleId>([activeStyle]);
+    if (parsedSelected) stylesToLoad.add(parsedSelected.style);
+
+    let cancelled = false;
+    for (const style of stylesToLoad) {
+      if (!isDiceBearStyleLoaded(style)) {
+        void loadDiceBearStyle(style).then((loaded) => {
+          if (!cancelled && loaded) {
+            setStyleRevision((r) => r + 1);
+          }
+        });
+      }
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeStyle, selectedRef]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -59,10 +83,11 @@ export function AvatarPickerModal({
   }, [open, onClose]);
 
   const previewUri = useMemo(() => {
+    void styleRevision;
     const parsed = parseDiceBearAvatar(selectedRef);
     if (parsed) return generateDiceBearDataUri(parsed.style, parsed.seed);
     return selectedRef;
-  }, [selectedRef]);
+  }, [selectedRef, styleRevision]);
 
   if (!open) return null;
 
@@ -172,11 +197,15 @@ export function AvatarPickerModal({
                       : 'border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-[#121216] hover:border-zinc-400 dark:hover:border-white/25'
                   }`}
                 >
-                  <img
-                    src={uri}
-                    alt={seed}
-                    className="w-full h-full object-contain rounded-xl transition-transform group-hover:scale-105"
-                  />
+                  {uri ? (
+                    <img
+                      src={uri}
+                      alt={seed}
+                      className="w-full h-full object-contain rounded-xl transition-transform group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="w-full h-full rounded-xl bg-zinc-200/70 dark:bg-white/5 animate-pulse" />
+                  )}
                   {isSelected && (
                     <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#FF2469] text-white flex items-center justify-center shadow-sm">
                       <Check className="w-3 h-3" />

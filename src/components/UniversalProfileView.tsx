@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowUpRight,
   Camera,
@@ -51,8 +51,14 @@ import {
 } from '../utils/visibility';
 import { DecisionStatusLabel, NodeTypeLabel } from './StatusIndicator';
 import { CustomSelect } from './ui/CustomSelect';
+import { SortControlButton } from './ui/SortControlButton';
 import { UserAvatar } from './ui/UserAvatar';
-import { AvatarPickerModal } from './AvatarPickerModal';
+import { uploadMediaFile } from '../services/wishloopService';
+import { sortItemsWithState, type SortState } from '../utils/sortEngine';
+import { toUserFacingError } from '../utils/safeErrors.ts';
+const AvatarPickerModal = lazy(() =>
+  import('./AvatarPickerModal').then((m) => ({ default: m.AvatarPickerModal }))
+);
 
 export interface UniversalProfileViewProps {
   mode: 'self' | 'peer';
@@ -149,9 +155,14 @@ export function UniversalProfileView({
   const isSelf = mode === 'self';
   const subjectUid = isSelf ? currentUserId : target?.uid || '';
 
-  const [tab, setTab] = useState<ProfileTab>(isSelf ? 'connections' : 'showcase');
+  const [tab, setTab] = useState<ProfileTab>('showcase');
   const [editing, setEditing] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
+  const [pendingAvatarPreviewUrl, setPendingAvatarPreviewUrl] = useState('');
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarUploadError, setAvatarUploadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [copiedHandle, setCopiedHandle] = useState(false);
@@ -161,6 +172,10 @@ export function UniversalProfileView({
   const [expandedShowcaseFolders, setExpandedShowcaseFolders] = useState<Record<string, boolean>>({});
   const [connectionFilter, setConnectionFilter] = useState<'all' | 'incoming' | 'sent' | 'approved'>('all');
   const [connectionsQuery, setConnectionsQuery] = useState('');
+  const [connectionSort, setConnectionSort] = useState<SortState<'name' | 'handle'>>({
+    field: 'name',
+    direction: 'default',
+  });
 
   const resolvedDisplayName =
     profileDetails?.displayName ||
@@ -200,7 +215,7 @@ export function UniversalProfileView({
   ]);
 
   useEffect(() => {
-    setTab(isSelf ? 'connections' : 'showcase');
+    setTab('showcase');
     setEditing(false);
     setAvatarPickerOpen(false);
     setCopiedHandle(false);
@@ -209,11 +224,31 @@ export function UniversalProfileView({
   useEffect(() => {
     if (!editing) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !avatarPickerOpen) setEditing(false);
+      if (e.key === 'Escape' && !avatarPickerOpen && !pendingAvatarFile) setEditing(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editing, avatarPickerOpen]);
+  }, [editing, avatarPickerOpen, pendingAvatarFile]);
+
+  useEffect(() => {
+    if (!pendingAvatarFile) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !avatarUploading) {
+        setPendingAvatarFile(null);
+        setAvatarUploadError('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingAvatarFile, avatarUploading]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingAvatarPreviewUrl) {
+        URL.revokeObjectURL(pendingAvatarPreviewUrl);
+      }
+    };
+  }, [pendingAvatarPreviewUrl]);
 
   const incomingPendingRequests = useMemo(
     () => friendRequests.filter((r) => r.status === 'pending' && r.toUid === currentUserId),
@@ -265,13 +300,18 @@ export function UniversalProfileView({
         : allRows.filter((r) => r.kind === connectionFilter);
 
     const q = connectionsQuery.trim().toLowerCase();
-    if (!q) return byFilter;
-    return byFilter.filter(
-      (r) =>
-        (r.displayName || '').toLowerCase().includes(q) ||
-        (r.username || '').toLowerCase().includes(q)
-    );
-  }, [incomingPendingRequests, outgoingPendingRequests, friends, connectionFilter, connectionsQuery]);
+    const filtered = !q
+      ? byFilter
+      : byFilter.filter(
+          (r) =>
+            (r.displayName || '').toLowerCase().includes(q) ||
+            (r.username || '').toLowerCase().includes(q)
+        );
+    return sortItemsWithState(filtered, connectionSort, {
+      name: { type: 'text', get: (r) => r.displayName || r.username || '' },
+      handle: { type: 'text', get: (r) => r.username || '' },
+    });
+  }, [incomingPendingRequests, outgoingPendingRequests, friends, connectionFilter, connectionsQuery, connectionSort]);
 
   const isAcceptedFriend = useMemo(
     () => Boolean(!isSelf && subjectUid && friends.some((f) => f.uid === subjectUid)),
@@ -550,7 +590,7 @@ export function UniversalProfileView({
       });
       setEditing(false);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Could not update profile.');
+      setSaveError(toUserFacingError(err, 'Could not update profile.'));
     } finally {
       setSaving(false);
     }
@@ -572,10 +612,78 @@ export function UniversalProfileView({
           photoUrl: nextRef,
         });
       } catch (err) {
-        setSaveError(err instanceof Error ? err.message : 'Could not save avatar.');
+        setSaveError(toUserFacingError(err, 'Could not save avatar.'));
       } finally {
         setSaving(false);
       }
+    }
+  };
+
+  const openAvatarFilePicker = () => {
+    setAvatarUploadError('');
+    avatarFileInputRef.current?.click();
+  };
+
+  const handleAvatarFileChosen = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type)) {
+      setAvatarUploadError('Please select a PNG, JPG, WebP, or GIF image.');
+      setPendingAvatarFile(null);
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setAvatarUploadError('Image must be 10 MB or smaller.');
+      setPendingAvatarFile(null);
+      return;
+    }
+    if (pendingAvatarPreviewUrl) URL.revokeObjectURL(pendingAvatarPreviewUrl);
+    setPendingAvatarPreviewUrl(URL.createObjectURL(file));
+    setPendingAvatarFile(file);
+    setAvatarUploadError('');
+  };
+
+  const closeAvatarPreview = () => {
+    if (avatarUploading) return;
+    if (pendingAvatarPreviewUrl) URL.revokeObjectURL(pendingAvatarPreviewUrl);
+    setPendingAvatarPreviewUrl('');
+    setPendingAvatarFile(null);
+    setAvatarUploadError('');
+  };
+
+  const handleConfirmAvatarUpload = async () => {
+    if (!pendingAvatarFile || !onSaveProfile) return;
+    setAvatarUploading(true);
+    setAvatarUploadError('');
+    try {
+      const uploaded = await uploadMediaFile(pendingAvatarFile);
+      const absoluteUrl = /^https?:\/\//i.test(uploaded.url)
+        ? uploaded.url
+        : `${window.location.origin}${uploaded.url.startsWith('/') ? '' : '/'}${uploaded.url}`;
+
+      if (editing) {
+        setDraftPhotoUrl(absoluteUrl);
+      } else {
+        await onSaveProfile({
+          displayName: resolvedDisplayName,
+          headline: resolvedHeadline,
+          bio: resolvedBio,
+          location: resolvedLocation,
+          website: profileDetails?.website || '',
+          photoUrl: absoluteUrl,
+        });
+      }
+      if (pendingAvatarPreviewUrl) URL.revokeObjectURL(pendingAvatarPreviewUrl);
+      setPendingAvatarPreviewUrl('');
+      setPendingAvatarFile(null);
+    } catch (err) {
+      setAvatarUploadError(
+        toUserFacingError(err, 'Could not upload profile photo. Please try again.')
+      );
+    } finally {
+      setAvatarUploading(false);
     }
   };
 
@@ -607,8 +715,19 @@ export function UniversalProfileView({
   const activityCount =
     activityItems.relevantMessages.length + activityItems.relevantDecisions.length;
 
+  const totalVisibleShowcaseItems = useMemo(
+    () => showcaseSpaces.reduce((sum, g) => sum + g.totalVisibleItems, 0),
+    [showcaseSpaces]
+  );
+
   const tabs: { id: ProfileTab; label: string; count: number; icon: typeof Globe }[] = isSelf
     ? [
+        {
+          id: 'showcase',
+          label: 'Spaces & Saved',
+          count: showcaseSpaces.length,
+          icon: FolderOpen,
+        },
         {
           id: 'connections',
           label: 'Friends & Requests',
@@ -653,316 +772,356 @@ export function UniversalProfileView({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Unified Identity Header + Access Footprint */}
-      <section className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-          <div className="flex items-start gap-4 min-w-0">
-            {isSelf && onSaveProfile ? (
-              <button
-                type="button"
-                onClick={() => setAvatarPickerOpen(true)}
-                title="Change avatar"
-                aria-label="Change avatar"
-                className="relative group/avatar shrink-0 cursor-pointer rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2469]/50"
-              >
-                <UserAvatar
-                  name={resolvedDisplayName}
-                  photoUrl={resolvedPhotoUrl}
-                  size="xl"
-                  accent
-                />
-                <span className="absolute inset-0 rounded-2xl bg-black/45 opacity-0 group-hover/avatar:opacity-100 transition-opacity flex items-center justify-center text-white">
-                  <Camera className="w-4 h-4" />
-                </span>
-              </button>
-            ) : (
+    <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-[296px_minmax(0,1fr)] gap-5 items-start">
+      {/* Left Rail: Compact Identity Card + Actions */}
+      <aside className="relative lg:sticky lg:top-4 bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-5 space-y-4">
+        {isSelf && onSaveProfile && (
+          <button
+            type="button"
+            onClick={() => {
+              setDraftName(resolvedDisplayName);
+              setDraftHeadline(resolvedHeadline);
+              setDraftBio(resolvedBio);
+              setDraftLocation(resolvedLocation);
+              setDraftWebsite(profileDetails?.website || '');
+              setDraftPhotoUrl(resolvedPhotoUrl);
+              setSaveError('');
+              setEditing(true);
+            }}
+            aria-label="Edit profile"
+            title="Edit profile"
+            className="absolute top-3.5 right-3.5 w-8 h-8 rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0E0E12] text-zinc-500 dark:text-zinc-400 hover:text-[#E11D58] dark:hover:text-[#FF5C8D] hover:border-[#FF2469]/50 hover:bg-rose-50/70 dark:hover:bg-[#FF2469]/12 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+        )}
+        <div className={`flex items-start gap-3.5 ${isSelf && onSaveProfile ? 'pr-9' : ''}`}>
+          {isSelf && onSaveProfile ? (
+            <button
+              type="button"
+              onClick={openAvatarFilePicker}
+              title="Upload profile photo"
+              aria-label="Upload profile photo"
+              className="relative group/avatar shrink-0 cursor-pointer rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2469]/60"
+            >
               <UserAvatar
                 name={resolvedDisplayName}
                 photoUrl={resolvedPhotoUrl}
                 size="xl"
-                accent={isSelf}
+                accent
               />
-            )}
+              <span className="absolute inset-0 rounded-2xl bg-black/50 opacity-0 group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100 transition-opacity motion-reduce:transition-none flex items-center justify-center text-white">
+                <Camera className="w-4 h-4" />
+              </span>
+            </button>
+          ) : (
+            <UserAvatar
+              name={resolvedDisplayName}
+              photoUrl={resolvedPhotoUrl}
+              size="xl"
+              accent={isSelf}
+            />
+          )}
 
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-white tracking-tight truncate">
-                  {resolvedDisplayName}
-                </h1>
-
-                {resolvedUsername && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyUsername()}
-                    title="Copy handle"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-200 dark:border-white/12 bg-zinc-50 dark:bg-white/5 font-mono text-[11px] text-zinc-600 dark:text-zinc-300 hover:border-[#FF2469]/40 cursor-pointer"
-                  >
-                    <span>@{resolvedUsername}</span>
-                    {copiedHandle ? (
-                      <Check className="w-3 h-3 text-emerald-500" />
-                    ) : (
-                      <Copy className="w-3 h-3 text-zinc-400" />
-                    )}
-                  </button>
-                )}
-
-                {loading && <Loader2 className="w-3.5 h-3.5 text-zinc-400 animate-spin" />}
-
-                {!isSelf && isAcceptedFriend && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-200/80 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                    <ShieldCheck className="w-3 h-3" />
-                    <span>Connected</span>
-                  </span>
-                )}
-              </div>
-
-              {resolvedHeadline ? (
-                <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                  {resolvedHeadline}
-                </p>
-              ) : (
-                isSelf &&
-                fallbackEmail && <p className="text-xs text-zinc-400 truncate">{fallbackEmail}</p>
-              )}
-
-              {resolvedBio && (
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed max-w-2xl">
-                  {resolvedBio}
-                </p>
-              )}
-
-              {(resolvedLocation || resolvedWebsite) && (
-                <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {resolvedLocation && (
-                    <span className="inline-flex items-center gap-1">
-                      <MapPin className="w-3 h-3" />
-                      <span>{resolvedLocation}</span>
-                    </span>
-                  )}
-                  {resolvedWebsite && (
-                    <a
-                      href={resolvedWebsite}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[#E11D58] dark:text-[#FF4081] hover:underline"
-                    >
-                      <Globe className="w-3 h-3" />
-                      <span className="truncate max-w-[220px]">
-                        {resolvedWebsite.replace(/^https?:\/\//, '')}
-                      </span>
-                      <ExternalLink className="w-2.5 h-2.5" />
-                    </a>
-                  )}
-                </div>
-              )}
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center gap-1.5">
+              <h1 className="text-base font-semibold text-zinc-900 dark:text-white tracking-tight truncate">
+                {resolvedDisplayName}
+              </h1>
+              {loading && <Loader2 className="w-3.5 h-3.5 text-zinc-400 animate-spin shrink-0" />}
             </div>
-          </div>
 
-          {/* Contextual Top-Right Actions */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {isSelf && onSaveProfile && (
+            {resolvedUsername && (
               <button
                 type="button"
-                onClick={() => {
-                  setDraftName(resolvedDisplayName);
-                  setDraftHeadline(resolvedHeadline);
-                  setDraftBio(resolvedBio);
-                  setDraftLocation(resolvedLocation);
-                  setDraftWebsite(profileDetails?.website || '');
-                  setDraftPhotoUrl(resolvedPhotoUrl);
-                  setSaveError('');
-                  setEditing(true);
-                }}
-                aria-label="Edit profile"
-                title="Edit profile"
-                className="w-8 h-8 rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0E0E12] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/10 hover:text-zinc-900 dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                onClick={() => void handleCopyUsername()}
+                title="Copy handle"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-200 dark:border-white/12 bg-zinc-50 dark:bg-white/5 font-mono text-[11px] text-zinc-600 dark:text-zinc-300 hover:border-[#FF2469]/40 cursor-pointer max-w-full"
               >
-                <Pencil className="w-3.5 h-3.5" />
+                <span className="truncate">@{resolvedUsername}</span>
+                {copiedHandle ? (
+                  <Check className="w-3 h-3 text-emerald-500 shrink-0" />
+                ) : (
+                  <Copy className="w-3 h-3 text-zinc-400 shrink-0" />
+                )}
               </button>
             )}
-            {isSelf && onSignOut && (
+
+            {!isSelf && isAcceptedFriend && (
+              <div>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-200/80 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>Connected</span>
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          {resolvedHeadline ? (
+            <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              {resolvedHeadline}
+            </p>
+          ) : (
+            isSelf &&
+            fallbackEmail && <p className="text-xs text-zinc-400 truncate">{fallbackEmail}</p>
+          )}
+
+          {resolvedBio && (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              {resolvedBio}
+            </p>
+          )}
+
+          {(resolvedLocation || resolvedWebsite) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+              {resolvedLocation && (
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="w-3 h-3 shrink-0" />
+                  <span>{resolvedLocation}</span>
+                </span>
+              )}
+              {resolvedWebsite && (
+                <a
+                  href={resolvedWebsite}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[#E11D58] dark:text-[#FF4081] hover:underline min-w-0"
+                >
+                  <Globe className="w-3 h-3 shrink-0" />
+                  <span className="truncate max-w-[190px]">
+                    {resolvedWebsite.replace(/^https?:\/\//, '')}
+                  </span>
+                  <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Compact Metric Strip */}
+        <div className="grid grid-cols-3 divide-x divide-zinc-100 dark:divide-white/8 border-y border-zinc-100 dark:border-white/8 py-2.5 text-center">
+          <div>
+            <div className="text-sm font-semibold font-mono tabular-nums text-zinc-900 dark:text-white">
+              {showcaseSpaces.length}
+            </div>
+            <div className="text-[10px] text-zinc-400">Spaces</div>
+          </div>
+          <div>
+            <div className="text-sm font-semibold font-mono tabular-nums text-zinc-900 dark:text-white">
+              {totalVisibleShowcaseItems}
+            </div>
+            <div className="text-[10px] text-zinc-400">Items</div>
+          </div>
+          <div>
+            <div className="text-sm font-semibold font-mono tabular-nums text-zinc-900 dark:text-white">
+              {isSelf ? friends.length : mutualCollaborators.length}
+            </div>
+            <div className="text-[10px] text-zinc-400">{isSelf ? 'Friends' : 'Mutual'}</div>
+          </div>
+        </div>
+
+        {/* Compact Action Controls */}
+        <div className="space-y-2">
+          {isSelf && onSignOut && (
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onSignOut}
                 aria-label="Sign out"
                 title="Sign out"
-                className="w-8 h-8 rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0E0E12] text-zinc-500 dark:text-zinc-400 hover:border-rose-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50/70 dark:hover:bg-rose-500/10 flex items-center justify-center transition-colors cursor-pointer"
+                className="w-full h-8 px-3 rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0E0E12] text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:border-rose-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50/70 dark:hover:bg-rose-500/10 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
+                <span>Sign out</span>
               </button>
-            )}
+            </div>
+          )}
 
-            {!isSelf && (
-              <>
-                {isAcceptedFriend ? (
-                  onRemoveFriend && (
-                    <button
-                      type="button"
-                      disabled={busyKey === 'friend'}
-                      onClick={() => void runBusy('friend', () => onRemoveFriend(subjectUid))}
-                      title="Remove friend connection"
-                      className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border border-zinc-200 dark:border-white/15 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:border-red-300 hover:text-red-600 cursor-pointer disabled:opacity-50"
-                    >
-                      <UserCheck className="w-3.5 h-3.5 text-[#FF2469]" />
-                      <span>Friends</span>
-                    </button>
-                  )
-                ) : peerIncomingReq ? (
-                  <div className="inline-flex items-center gap-1.5">
-                    {onRespondFriendRequest && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busyKey === 'accept'}
-                          onClick={() =>
-                            void runBusy('accept', () =>
-                              onRespondFriendRequest(peerIncomingReq, 'accepted')
-                            )
-                          }
-                          className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-[#FF2469] text-white text-xs font-medium hover:bg-[#E11D58] cursor-pointer disabled:opacity-50"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Accept</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyKey === 'decline'}
-                          onClick={() =>
-                            void runBusy('decline', () =>
-                              onRespondFriendRequest(peerIncomingReq, 'declined')
-                            )
-                          }
-                          className="px-2.5 h-8 rounded-lg border border-zinc-200 dark:border-white/15 text-xs text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer disabled:opacity-50"
-                        >
-                          Decline
-                        </button>
-                      </>
-                    )}
-                  </div>
-                ) : peerOutgoingReq ? (
+          {!isSelf && (
+            <div className="flex flex-wrap items-center gap-2">
+              {isAcceptedFriend ? (
+                onRemoveFriend && (
                   <button
                     type="button"
-                    disabled={busyKey === 'cancel'}
-                    onClick={() =>
-                      void runBusy('cancel', () => onCancelFriendRequest?.(peerOutgoingReq.id))
-                    }
-                    title="Click to cancel pending request"
-                    className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 text-xs font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-100/70 cursor-pointer disabled:opacity-50"
+                    disabled={busyKey === 'friend'}
+                    onClick={() => void runBusy('friend', () => onRemoveFriend(subjectUid))}
+                    title="Remove friend connection"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 h-8 rounded-lg border border-zinc-200 dark:border-white/15 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:border-red-300 hover:text-red-600 cursor-pointer disabled:opacity-50"
                   >
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Pending</span>
+                    <UserCheck className="w-3.5 h-3.5 text-[#FF2469]" />
+                    <span>Friends</span>
                   </button>
-                ) : (
-                  onSendFriendRequest &&
-                  resolvedUsername && (
-                    <button
-                      type="button"
-                      disabled={busyKey === 'request'}
-                      onClick={() =>
-                        void runBusy('request', () =>
-                          onSendFriendRequest({
-                            uid: subjectUid,
-                            username: resolvedUsername,
-                            usernameLower: resolvedUsername.toLowerCase(),
-                            displayName: resolvedDisplayName,
-                            photoUrl: profileDetails?.photoUrl || target?.photoUrl || '',
-                            createdAt: null,
-                          })
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-[#FF2469] text-white text-xs font-medium hover:bg-[#E11D58] cursor-pointer disabled:opacity-50"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>Request Friend</span>
-                    </button>
-                  )
-                )}
-
-                {canShareActiveSpace &&
-                  isAcceptedFriend &&
-                  !isInActiveSpace &&
-                  onShareActiveSpace &&
-                  target && (
-                    <div className="inline-flex items-center gap-1">
-                      <CustomSelect
-                        ariaLabel="Share role"
-                        value={shareRole}
-                        compact
-                        options={[
-                          { value: 'editor', label: 'Editor' },
-                          { value: 'viewer', label: 'Viewer' },
-                        ]}
-                        onChange={setShareRole}
-                      />
+                )
+              ) : peerIncomingReq ? (
+                <div className="w-full grid grid-cols-2 gap-1.5">
+                  {onRespondFriendRequest && (
+                    <>
                       <button
                         type="button"
-                        disabled={busyKey === 'share'}
+                        disabled={busyKey === 'accept'}
                         onClick={() =>
-                          void runBusy('share', () => onShareActiveSpace(target, shareRole))
+                          void runBusy('accept', () =>
+                            onRespondFriendRequest(peerIncomingReq, 'accepted')
+                          )
                         }
-                        title={`Share ${activeSpace?.name || 'Space'}`}
-                        aria-label={`Share ${activeSpace?.name || 'Space'}`}
-                        className="w-8 h-8 rounded-lg bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 flex items-center justify-center hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1 px-3 h-8 rounded-lg bg-[#FF2469] text-white text-xs font-medium hover:bg-[#E11D58] cursor-pointer disabled:opacity-50"
                       >
-                        <Share2 className="w-3.5 h-3.5" />
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Accept</span>
                       </button>
-                    </div>
+                      <button
+                        type="button"
+                        disabled={busyKey === 'decline'}
+                        onClick={() =>
+                          void runBusy('decline', () =>
+                            onRespondFriendRequest(peerIncomingReq, 'declined')
+                          )
+                        }
+                        className="px-2.5 h-8 rounded-lg border border-zinc-200 dark:border-white/15 text-xs text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer disabled:opacity-50"
+                      >
+                        Decline
+                      </button>
+                    </>
                   )}
-              </>
-            )}
-          </div>
+                </div>
+              ) : peerOutgoingReq ? (
+                <button
+                  type="button"
+                  disabled={busyKey === 'cancel'}
+                  onClick={() =>
+                    void runBusy('cancel', () => onCancelFriendRequest?.(peerOutgoingReq.id))
+                  }
+                  title="Click to cancel pending request"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 h-8 rounded-lg border border-amber-300/70 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 text-xs font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-100/70 cursor-pointer disabled:opacity-50"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Pending</span>
+                </button>
+              ) : (
+                onSendFriendRequest &&
+                resolvedUsername && (
+                  <button
+                    type="button"
+                    disabled={busyKey === 'request'}
+                    onClick={() =>
+                      void runBusy('request', () =>
+                        onSendFriendRequest({
+                          uid: subjectUid,
+                          username: resolvedUsername,
+                          usernameLower: resolvedUsername.toLowerCase(),
+                          displayName: resolvedDisplayName,
+                          photoUrl: profileDetails?.photoUrl || target?.photoUrl || '',
+                          createdAt: null,
+                        })
+                      )
+                    }
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 h-8 rounded-lg bg-[#FF2469] text-white text-xs font-medium hover:bg-[#E11D58] cursor-pointer disabled:opacity-50"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Request Friend</span>
+                  </button>
+                )
+              )}
+
+              {canShareActiveSpace &&
+                isAcceptedFriend &&
+                !isInActiveSpace &&
+                onShareActiveSpace &&
+                target && (
+                  <div className="w-full pt-1 flex items-center gap-1.5">
+                    <CustomSelect
+                      ariaLabel="Share role"
+                      value={shareRole}
+                      compact
+                      options={[
+                        { value: 'editor', label: 'Editor' },
+                        { value: 'viewer', label: 'Viewer' },
+                      ]}
+                      onChange={setShareRole}
+                    />
+                    <button
+                      type="button"
+                      disabled={busyKey === 'share'}
+                      onClick={() =>
+                        void runBusy('share', () => onShareActiveSpace(target, shareRole))
+                      }
+                      className="flex-1 h-8 px-2.5 rounded-lg bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Share Space</span>
+                    </button>
+                  </div>
+                )}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Right Column: Tabbed Workspace */}
+      <div className="min-w-0 space-y-4">
+        {/* Unified Tab Strip */}
+        <div className="flex items-center gap-1 border-b border-zinc-200 dark:border-white/10 overflow-x-auto saasto-scrollbar">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`relative inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  active
+                    ? 'text-zinc-900 dark:text-white'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                }`}
+              >
+                <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#FF2469]' : ''}`} />
+                <span>{t.label}</span>
+                <span className="font-mono text-[11px] text-zinc-400 tabular-nums">{t.count}</span>
+                {active && <span className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[#FF2469]" />}
+              </button>
+            );
+          })}
         </div>
 
-      </section>
-
-      {/* Unified Tab Strip */}
-      <div className="flex items-center gap-1 border-b border-zinc-200 dark:border-white/10 overflow-x-auto saasto-scrollbar">
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          const active = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`relative inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                active
-                  ? 'text-zinc-900 dark:text-white'
-                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-              }`}
-            >
-              <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#FF2469]' : ''}`} />
-              <span>{t.label}</span>
-              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">{t.count}</span>
-              {active && <span className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[#FF2469]" />}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* TAB 1 (Peer only): PUBLIC TREE */}
-      {!isSelf && tab === 'showcase' && (
-        <section className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-zinc-100 dark:border-white/10 bg-zinc-50/60 dark:bg-[#050507] flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-zinc-900 dark:text-white truncate">
-              Public Folders
-            </span>
-          </div>
-
-          {filteredShowcaseSpaces.length === 0 ? (
-            <div className="p-10 text-center space-y-2">
-              <Lock className="w-5 h-5 text-zinc-300 dark:text-zinc-600 mx-auto" />
-              <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                {isAcceptedFriend
-                  ? 'No public folders visible yet.'
-                  : 'Connect via friend request to exchange private items.'}
-              </p>
-              <p className="text-[11px] text-zinc-400">
-                Private folders and loops always stay hidden.
-              </p>
+        {/* TAB 1: SPACES & FOLDERS (self) | PUBLIC TREE (peer) */}
+        {tab === 'showcase' && (
+          <section className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-zinc-100 dark:border-white/10 bg-zinc-50/60 dark:bg-[#050507] flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-zinc-900 dark:text-white truncate">
+                {isSelf ? 'Your Spaces & Folders' : 'Public Folders'}
+              </span>
+              {isSelf && onOpenShareSpace && activeSpace && (
+                <button
+                  type="button"
+                  onClick={() => onOpenShareSpace(activeSpace.id)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#E11D58] dark:text-[#FF4081] hover:underline cursor-pointer"
+                >
+                  <Share2 className="w-3 h-3" />
+                  <span>Manage Sharing</span>
+                </button>
+              )}
             </div>
-          ) : (
+
+            {filteredShowcaseSpaces.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <Lock className="w-5 h-5 text-zinc-300 dark:text-zinc-600 mx-auto" />
+                <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  {isSelf
+                    ? 'No spaces or saved items yet.'
+                    : isAcceptedFriend
+                    ? 'No public folders visible yet.'
+                    : 'Connect via friend request to exchange private items.'}
+                </p>
+                <p className="text-[11px] text-zinc-400">
+                  {isSelf
+                    ? 'Create a space from the workspace sidebar to organize loops and folders.'
+                    : 'Private folders and loops always stay hidden.'}
+                </p>
+              </div>
+            ) : (
             <div className="divide-y divide-zinc-100 dark:divide-white/8">
               {filteredShowcaseSpaces.map(({ space, folders, hiddenPrivateCount, totalVisibleItems }) => {
                 const spaceOpen =
@@ -1281,18 +1440,28 @@ export function UniversalProfileView({
                       </button>
                     )}
                   </div>
-                  {onOpenSearchPopup && (
-                    <button
-                      type="button"
-                      onClick={onOpenSearchPopup}
-                      title="Find @username"
-                      aria-label="Find username"
-                      className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-white/12 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:border-[#FF2469]/40 inline-flex items-center gap-1 cursor-pointer shrink-0"
-                    >
-                      <UserPlus className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+                    {onOpenSearchPopup && (
+                      <button
+                        type="button"
+                        onClick={onOpenSearchPopup}
+                        title="Find @username"
+                        aria-label="Find username"
+                        className="h-7 px-2 rounded-lg border border-zinc-200 dark:border-white/12 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:border-[#FF2469]/40 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <UserPlus className="w-3 h-3" />
+                      </button>
+                    )}
+                    <SortControlButton
+                      state={connectionSort}
+                      onChange={setConnectionSort}
+                      fields={[
+                        { id: 'name', label: 'Name', type: 'text' },
+                        { id: 'handle', label: 'Handle', type: 'text' },
+                      ]}
+                      compact
+                      align="right"
+                    />
+                  </div>
 
                 {/* Right-side one-click filter options */}
                 <div className="inline-flex items-center p-0.5 rounded-lg border border-zinc-200 dark:border-white/12 bg-white dark:bg-[#0D0D11] shrink-0 overflow-x-auto max-w-full">
@@ -1553,10 +1722,11 @@ export function UniversalProfileView({
                   </span>
                 </button>
               ))}
-            </div>
-          )}
-        </div>
-      )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Edit Profile Popup Modal */}
       {isSelf && editing && (
@@ -1583,25 +1753,36 @@ export function UniversalProfileView({
             </div>
 
             <form onSubmit={handleSave} className="p-5 space-y-4">
-              {/* Avatar Row */}
+              {/* Avatar Row (click avatar directly to upload) */}
               <div className="flex items-center gap-3.5 p-3 rounded-xl border border-zinc-200/80 dark:border-white/10 bg-zinc-50/70 dark:bg-[#111116]">
-                <UserAvatar
-                  name={draftName || resolvedDisplayName}
-                  photoUrl={draftPhotoUrl}
-                  size="lg"
-                  accent
-                />
+                <button
+                  type="button"
+                  onClick={openAvatarFilePicker}
+                  aria-label="Upload profile photo"
+                  title="Upload profile photo"
+                  className="relative group/editavatar shrink-0 rounded-2xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2469]/60"
+                >
+                  <UserAvatar
+                    name={draftName || resolvedDisplayName}
+                    photoUrl={draftPhotoUrl}
+                    size="lg"
+                    accent
+                  />
+                  <span className="absolute inset-0 rounded-2xl bg-black/50 opacity-0 group-hover/editavatar:opacity-100 group-focus-visible/editavatar:opacity-100 transition-opacity motion-reduce:transition-none flex items-center justify-center text-white">
+                    <Camera className="w-4 h-4" />
+                  </span>
+                </button>
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="text-xs font-medium text-zinc-900 dark:text-white truncate">
-                    Profile Avatar
+                    Click photo to upload
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <button
                       type="button"
                       onClick={() => setAvatarPickerOpen(true)}
-                      className="h-7 px-3 rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#18181E] text-[11px] font-medium text-zinc-800 dark:text-zinc-200 hover:border-[#FF2469]/50 cursor-pointer"
+                      className="text-[11px] font-medium text-zinc-500 hover:text-[#FF2469] dark:text-zinc-400 dark:hover:text-[#FF4081] underline underline-offset-2 cursor-pointer"
                     >
-                      Change avatar
+                      Choose illustrated avatar instead
                     </button>
                     {draftPhotoUrl && (
                       <button
@@ -1695,15 +1876,124 @@ export function UniversalProfileView({
         </div>
       )}
 
-      {/* Open-Source DiceBear Avatar Picker Popup */}
-      {isSelf && (
-        <AvatarPickerModal
-          open={avatarPickerOpen}
-          currentPhotoUrl={editing ? draftPhotoUrl : resolvedPhotoUrl}
-          displayName={editing ? draftName || resolvedDisplayName : resolvedDisplayName}
-          onClose={() => setAvatarPickerOpen(false)}
-          onSelect={(avatarRef) => void handleSelectAvatar(avatarRef)}
+      {/* Hidden file picker for direct avatar upload */}
+      {isSelf && onSaveProfile && (
+        <input
+          ref={avatarFileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          onChange={handleAvatarFileChosen}
+          className="hidden"
+          aria-hidden="true"
+          tabIndex={-1}
         />
+      )}
+
+      {/* Avatar Upload Preview & Confirm Modal */}
+      {isSelf && onSaveProfile && (pendingAvatarFile || avatarUploadError) && !avatarPickerOpen && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeAvatarPreview();
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Preview profile photo"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-zinc-200 dark:border-white/12 bg-white dark:bg-[#0B0B0F] shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-zinc-100 dark:border-white/10 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-zinc-900 dark:text-white">
+                Update profile photo
+              </h2>
+              <button
+                type="button"
+                disabled={avatarUploading}
+                onClick={closeAvatarPreview}
+                aria-label="Close photo preview"
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {pendingAvatarPreviewUrl && (
+                <div className="flex flex-col items-center gap-2">
+                  <div className="w-28 h-28 rounded-2xl overflow-hidden border border-zinc-200 dark:border-white/12 bg-zinc-100 dark:bg-white/5">
+                    <img
+                      src={pendingAvatarPreviewUrl}
+                      alt="Selected profile preview"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  {pendingAvatarFile && (
+                    <span className="font-mono text-[11px] text-zinc-400 truncate max-w-full">
+                      {pendingAvatarFile.name}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {avatarUploadError && (
+                <p
+                  role="alert"
+                  className="text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 border border-red-200/80 dark:border-red-500/30 rounded-lg px-3 py-2"
+                >
+                  {avatarUploadError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-white/10">
+                <button
+                  type="button"
+                  disabled={avatarUploading}
+                  onClick={() => {
+                    closeAvatarPreview();
+                    setAvatarPickerOpen(true);
+                  }}
+                  className="text-[11px] font-medium text-zinc-500 hover:text-[#FF2469] dark:text-zinc-400 dark:hover:text-[#FF4081] underline underline-offset-2 disabled:opacity-50 cursor-pointer"
+                >
+                  Choose illustrated avatar instead
+                </button>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={avatarUploading}
+                    onClick={closeAvatarPreview}
+                    className="px-3 h-8 text-xs font-medium rounded-lg border border-zinc-200 dark:border-white/15 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/8 disabled:opacity-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  {pendingAvatarFile && (
+                    <button
+                      type="button"
+                      disabled={avatarUploading}
+                      onClick={() => void handleConfirmAvatarUpload()}
+                      className="inline-flex items-center gap-1.5 px-3.5 h-8 text-xs font-semibold rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] disabled:opacity-60 cursor-pointer"
+                    >
+                      {avatarUploading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>{avatarUploading ? 'Uploading...' : 'Save photo'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Open-Source DiceBear Avatar Picker Popup */}
+      {isSelf && avatarPickerOpen && (
+        <Suspense fallback={null}>
+          <AvatarPickerModal
+            open={avatarPickerOpen}
+            currentPhotoUrl={editing ? draftPhotoUrl : resolvedPhotoUrl}
+            displayName={editing ? draftName || resolvedDisplayName : resolvedDisplayName}
+            onClose={() => setAvatarPickerOpen(false)}
+            onSelect={(avatarRef) => void handleSelectAvatar(avatarRef)}
+          />
+        </Suspense>
       )}
     </div>
   );

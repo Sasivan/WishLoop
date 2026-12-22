@@ -8,6 +8,7 @@ import {
   Layers,
   LayoutGrid,
   MessageSquare,
+  Search,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -18,11 +19,27 @@ import type {
   SpaceMember,
 } from '../types/wishloop';
 import type { AdvancedFilterState } from '../utils/filterEngine';
+import {
+  sortItemsWithState,
+  type SortFieldOption,
+  type SortState,
+} from '../utils/sortEngine';
 import { formatPriceDisplay, sanitizeExternalHref } from '../utils/urlSafety';
 import { SmartImage } from './SmartImage';
 import { DecisionStatusLabel, NodeTypeLabel } from './StatusIndicator';
 import type { ProfileTarget } from './UserProfilePanel';
 import { NotionFilterButton } from './ui/AdvancedFilterBar';
+import { SortControlButton } from './ui/SortControlButton';
+import { ViewSelectorDropdown } from './ui/ViewSelectorDropdown';
+
+const CARDS_SORT_FIELDS: readonly SortFieldOption<'title' | 'price' | 'date' | 'replies'>[] = [
+  { id: 'title', label: 'Title', type: 'text' },
+  { id: 'price', label: 'Price', type: 'number' },
+  { id: 'date', label: 'Date', type: 'date' },
+  { id: 'replies', label: 'Replies', type: 'number' },
+];
+
+const CARDS_LAYOUT_STORAGE_KEY = 'wishloop_cards_layout_mode';
 
 interface CardGridViewProps {
   nodes: LoopNode[];
@@ -56,8 +73,29 @@ export function CardGridView({
   onOpenNode,
   onOpenProfile,
 }: CardGridViewProps) {
-  const [layoutMode, setLayoutMode] = useState<'grouped' | 'flat'>('grouped');
+  const [layoutMode, setLayoutMode] = useState<'grouped' | 'flat'>(() => {
+    try {
+      const saved = window.localStorage.getItem(CARDS_LAYOUT_STORAGE_KEY);
+      return saved === 'flat' ? 'flat' : 'grouped';
+    } catch {
+      return 'grouped';
+    }
+  });
   const [popupNodeId, setPopupNodeId] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortState, setSortState] = useState<SortState<'title' | 'price' | 'date' | 'replies'>>({
+    field: 'title',
+    direction: 'default',
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CARDS_LAYOUT_STORAGE_KEY, layoutMode);
+    } catch {
+      // Ignore storage failures
+    }
+  }, [layoutMode]);
 
   const fullNodeList = allNodes && allNodes.length > 0 ? allNodes : nodes;
 
@@ -83,22 +121,53 @@ export function CardGridView({
     [collections]
   );
 
+  const searchedNodes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return nodes;
+    return nodes.filter(
+      (n) =>
+        n.title.toLowerCase().includes(q) ||
+        (n.source || '').toLowerCase().includes(q) ||
+        (n.notes || '').toLowerCase().includes(q)
+    );
+  }, [nodes, searchQuery]);
+
+  const sortedFlatNodes = useMemo(
+    () =>
+      sortItemsWithState(searchedNodes, sortState, {
+        title: { type: 'text', get: (n) => n.title },
+        price: { type: 'number', get: (n) => n.price },
+        date: { type: 'date', get: (n) => n.updatedAt || n.createdAt },
+        replies: { type: 'number', get: (n) => n.messageCount },
+      }),
+    [searchedNodes, sortState]
+  );
+
   const loopGroups = useMemo(() => {
     const groupsMap = new Map<string, LoopNode[]>();
-    for (const n of nodes) {
+    for (const n of searchedNodes) {
       const rootId = n.rootLoopId || n.id;
       const list = groupsMap.get(rootId) || [];
       list.push(n);
       groupsMap.set(rootId, list);
     }
 
-    return Array.from(groupsMap.entries()).map(([rootId, groupItems]) => {
+    const baseGroups = Array.from(groupsMap.entries()).map(([rootId, groupItems]) => {
       const root = nodeMap.get(rootId) || groupItems[0];
-      const sorted = [...groupItems].sort((a, b) => {
+      const baseSorted = [...groupItems].sort((a, b) => {
         if (a.id === rootId) return -1;
         if (b.id === rootId) return 1;
         return a.depth - b.depth;
       });
+      const sorted =
+        sortState.direction === 'default'
+          ? baseSorted
+          : sortItemsWithState(baseSorted, sortState, {
+              title: { type: 'text', get: (n) => n.title },
+              price: { type: 'number', get: (n) => n.price },
+              date: { type: 'date', get: (n) => n.updatedAt || n.createdAt },
+              replies: { type: 'number', get: (n) => n.messageCount },
+            });
       const statusCounts = new Map<DecisionStatus, number>();
       for (const item of sorted) {
         statusCounts.set(
@@ -113,7 +182,18 @@ export function CardGridView({
         statusCounts,
       };
     });
-  }, [nodes, nodeMap]);
+
+    if (sortState.direction === 'default') return baseGroups;
+    return sortItemsWithState(baseGroups, sortState, {
+      title: { type: 'text', get: (g) => g.root?.title || '' },
+      price: { type: 'number', get: (g) => g.root?.price },
+      date: { type: 'date', get: (g) => g.root?.updatedAt || g.root?.createdAt },
+      replies: {
+        type: 'number',
+        get: (g) => g.items.reduce((sum, item) => sum + item.messageCount, 0),
+      },
+    });
+  }, [searchedNodes, nodeMap, sortState]);
 
   const popupNode = popupNodeId ? nodeMap.get(popupNodeId) || null : null;
 
@@ -308,10 +388,16 @@ export function CardGridView({
             {loopGroups.length}
           </strong>
           <span>/</span>
-          <span>{nodes.length}</span>
+          <span>{searchedNodes.length}</span>
         </div>
 
         <div className="flex items-center gap-2">
+          <SortControlButton
+            state={sortState}
+            fields={CARDS_SORT_FIELDS}
+            onChange={setSortState}
+          />
+
           {filterState && onChangeFilterState && (
             <NotionFilterButton
               value={filterState}
@@ -322,44 +408,61 @@ export function CardGridView({
             />
           )}
 
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-white/5 border border-zinc-200/70 dark:border-white/10">
+          {searchOpen ? (
+            <div className="flex items-center gap-1 h-7 px-2 rounded-lg border border-zinc-200 dark:border-white/15 bg-zinc-50 dark:bg-[#111115]">
+              <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search cards..."
+                aria-label="Search cards"
+                className="w-28 sm:w-36 bg-transparent text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSearchOpen(false);
+                }}
+                aria-label="Close card search"
+                className="text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          ) : (
             <button
               type="button"
-              onClick={() => setLayoutMode('grouped')}
-              title="Grouped by Loop"
-              aria-label="Grouped by Loop"
-              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-                layoutMode === 'grouped'
-                  ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
-                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-              }`}
+              onClick={() => setSearchOpen(true)}
+              title="Search cards"
+              aria-label="Search cards"
+              className="w-7 h-7 rounded-lg border border-zinc-200 dark:border-white/12 bg-white dark:bg-[#0B0B0E] flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-50 dark:hover:bg-white/8 cursor-pointer transition-colors"
             >
-              <Layers className="w-3.5 h-3.5" />
+              <Search className="w-3.5 h-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={() => setLayoutMode('flat')}
-              title="All Cards"
-              aria-label="All Cards"
-              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-                layoutMode === 'flat'
-                  ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
-                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          )}
+
+          <ViewSelectorDropdown
+            value={layoutMode}
+            onChange={setLayoutMode}
+            ariaLabel="Cards view layout"
+            options={[
+              { id: 'grouped', label: 'Grouped by Loop', icon: Layers },
+              { id: 'flat', label: 'All Cards', icon: LayoutGrid },
+            ]}
+          />
         </div>
       </div>
 
-      {nodes.length === 0 ? (
+      {searchedNodes.length === 0 ? (
         <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
           No matching cards.
         </div>
       ) : layoutMode === 'flat' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {nodes.map((node) => renderCard(node, true))}
+          {sortedFlatNodes.map((node) => renderCard(node, true))}
         </div>
       ) : (
         <div className="space-y-5">

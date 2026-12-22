@@ -10,6 +10,9 @@ import {
   YAxis,
 } from 'recharts';
 import type { DecisionStatus, LoopNode } from '../types/wishloop';
+import { parseNumericPrice } from '../utils/price';
+
+export { parseNumericPrice };
 
 const STATUS_META: { status: DecisionStatus; label: string; highlight?: boolean }[] = [
   { status: 'exploring', label: 'Exploring' },
@@ -31,14 +34,6 @@ function getChartTheme(theme: 'light' | 'dark') {
     tooltipBorder: theme === 'dark' ? 'rgba(255,255,255,0.12)' : '#E4E4E7',
     tooltipText: theme === 'dark' ? '#FAFAFA' : '#18181B',
   };
-}
-
-export function parseNumericPrice(raw: string): number | null {
-  if (!raw) return null;
-  const cleaned = raw.replace(/[^0-9.]/g, '');
-  if (!cleaned) return null;
-  const num = Number.parseFloat(cleaned);
-  return Number.isFinite(num) && num > 0 ? num : null;
 }
 
 interface LiveWorkspaceChartsProps {

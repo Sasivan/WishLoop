@@ -161,7 +161,7 @@ export function ProfileModal({
             exit={{ opacity: 0, scale: 0.97, y: 10 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-4xl h-[86vh] flex flex-col bg-zinc-50 dark:bg-[#0B0B0E] border border-zinc-200 dark:border-white/15 rounded-2xl shadow-2xl overflow-hidden"
+            className="w-full max-w-5xl h-[86vh] flex flex-col bg-zinc-50 dark:bg-[#0B0B0E] border border-zinc-200 dark:border-white/15 rounded-2xl shadow-2xl overflow-hidden"
           >
             {/* Compact Dialog Chrome Bar */}
             <div className="px-5 py-2.5 border-b border-zinc-200 dark:border-white/10 bg-white dark:bg-[#080808] flex items-center justify-between gap-3 shrink-0">

@@ -1,4 +1,4 @@
-import type { InsightsWidgetId } from '../insights/InsightsWidgetCatalog';
+import type { InsightsWidgetId } from '../insights/widgetCatalogMeta';
 
 export type HomeBlockType =
   | 'text'

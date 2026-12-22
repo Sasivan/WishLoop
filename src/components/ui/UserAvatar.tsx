@@ -1,5 +1,9 @@
-import { useMemo } from 'react';
-import { resolveAvatarSrc } from '../../utils/avatar';
+import { useEffect, useState } from 'react';
+import {
+  parseDiceBearAvatar,
+  resolveAvatarSrc,
+  resolveAvatarSrcAsync,
+} from '../../utils/avatar';
 
 export type UserAvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
@@ -30,7 +34,24 @@ export function UserAvatar({
   className = '',
   alt,
 }: UserAvatarProps) {
-  const resolvedSrc = useMemo(() => resolveAvatarSrc(photoUrl), [photoUrl]);
+  const syncSrc = resolveAvatarSrc(photoUrl);
+  const [asyncSrc, setAsyncSrc] = useState<string>('');
+
+  useEffect(() => {
+    if (syncSrc || !parseDiceBearAvatar(photoUrl)) {
+      setAsyncSrc('');
+      return;
+    }
+    let cancelled = false;
+    void resolveAvatarSrcAsync(photoUrl).then((uri) => {
+      if (!cancelled && uri) setAsyncSrc(uri);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [photoUrl, syncSrc]);
+
+  const resolvedSrc = syncSrc || asyncSrc;
   const initial = (name.trim().charAt(0) || '?').toUpperCase();
   const radiusClass =
     shape === 'circle'
@@ -45,6 +66,7 @@ export function UserAvatar({
         src={resolvedSrc}
         alt={alt || name}
         referrerPolicy="no-referrer"
+        decoding="async"
         className={`${SIZE_CLASSES[size]} ${radiusClass} object-cover border border-zinc-200 dark:border-white/15 bg-zinc-100 dark:bg-[#141418] shrink-0 ${className}`}
       />
     );

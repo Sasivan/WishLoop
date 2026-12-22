@@ -178,9 +178,12 @@ export function WaveGradientCanvas({ theme, className = '' }: WaveGradientCanvas
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     let rafId = 0;
-    const start = performance.now();
+    let isIntersecting = true;
+    let isVisible = typeof document !== 'undefined' ? !document.hidden : true;
+    let start = performance.now();
+    let pausedAt: number | null = null;
 
-    const renderFrame = (now: number) => {
+    const drawFrame = (now: number) => {
       const elapsed = reducedMotion ? 1.5 : (now - start) / 1000;
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -191,16 +194,69 @@ export function WaveGradientCanvas({ theme, className = '' }: WaveGradientCanvas
       gl.uniform3f(uC2, c2[0], c2[1], c2[2]);
       gl.uniform3f(uC3, c3[0], c3[1], c3[2]);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+    };
 
-      if (!reducedMotion) {
-        rafId = requestAnimationFrame(renderFrame);
+    const tick = (now: number) => {
+      if (!isIntersecting || !isVisible || reducedMotion) {
+        rafId = 0;
+        return;
+      }
+      drawFrame(now);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const syncLoop = () => {
+      if (reducedMotion) return;
+      const shouldRun = isIntersecting && isVisible;
+      if (shouldRun) {
+        if (pausedAt !== null) {
+          start += performance.now() - pausedAt;
+          pausedAt = null;
+        }
+        if (!rafId) {
+          rafId = requestAnimationFrame(tick);
+        }
+      } else {
+        if (pausedAt === null) {
+          pausedAt = performance.now();
+        }
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
       }
     };
 
-    rafId = requestAnimationFrame(renderFrame);
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const entry = entries[0];
+              if (!entry) return;
+              isIntersecting = entry.isIntersecting;
+              syncLoop();
+            },
+            { threshold: 0.01 }
+          )
+        : null;
+    observer?.observe(canvas);
+
+    const handleVisibilityChange = () => {
+      isVisible = !document.hidden;
+      syncLoop();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    // Paint initial frame immediately and start loop if visible
+    drawFrame(performance.now());
+    if (!reducedMotion && isVisible) {
+      rafId = requestAnimationFrame(tick);
+    }
 
     return () => {
-      cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);

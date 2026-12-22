@@ -3,10 +3,15 @@ import {
   ArrowLeftRight,
   Bell,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   ChevronsDownUp,
   ChevronsUpDown,
+  Folder,
+  FolderOpen,
+  FolderTree,
   GitBranch,
+  ListTree,
   MessageSquare,
   Plus,
   Search,
@@ -29,14 +34,31 @@ import type {
 import type { AdvancedFilterState } from '../../utils/filterEngine';
 import { countActiveRules } from '../../utils/filterEngine';
 import { formatPriceDisplay } from '../../utils/urlSafety';
+import { parseNumericPrice } from '../../utils/price';
+import {
+  sortItemsWithState,
+  toSortableTimestampMs,
+  type SortFieldOption,
+  type SortState,
+} from '../../utils/sortEngine';
 import { DiscussionPane } from '../DiscussionPane';
 import { DecisionStatusLabel, NodeTypeLabel } from '../StatusIndicator';
+import { TreeOutlineView } from '../TreeOutlineView';
 import type { ProfileTarget } from '../UserProfilePanel';
 import type { ShareablePerson } from '../VisibilityControl';
 import type { VisibilityOptions } from '../../utils/visibility';
 import { NotionFilterButton } from './AdvancedFilterBar';
+import { SortControlButton } from './SortControlButton';
+
+const BRANCH_SORT_FIELDS: readonly SortFieldOption<'title' | 'price' | 'date' | 'replies'>[] = [
+  { id: 'title', label: 'Title', type: 'text' },
+  { id: 'price', label: 'Price', type: 'number' },
+  { id: 'date', label: 'Date', type: 'date' },
+  { id: 'replies', label: 'Replies', type: 'number' },
+];
 
 const BRANCH_WIDTH_STORAGE_KEY = 'wishloop_branch_panel_width';
+const BRANCH_SIDE_STORAGE_KEY = 'wishloop_branch_panel_side';
 
 interface ConversationWorkspacePaneProps {
   nodes: LoopNode[];
@@ -82,6 +104,8 @@ interface ConversationWorkspacePaneProps {
   onUpdateNodeMedia?: (nodeId: string, mediaItems: SiteMediaItem[]) => Promise<void> | void;
   onOpenProfile?: (target: ProfileTarget) => void;
   onOpenShareTree?: (spaceId: string, nodeId: string) => void;
+  entryMode?: 'tree' | 'thread';
+  onExitTreeMode?: () => void;
 }
 
 export function ConversationWorkspacePane({
@@ -114,12 +138,46 @@ export function ConversationWorkspacePane({
   onUpdateNodeMedia,
   onOpenProfile,
   onOpenShareTree,
+  entryMode = 'tree',
+  onExitTreeMode,
 }: ConversationWorkspacePaneProps) {
+  const [showFullTree, setShowFullTree] = useState<boolean>(() => entryMode === 'tree');
   const [branchQuery, setBranchQuery] = useState('');
   const [mobilePane, setMobilePane] = useState<'thread' | 'branches'>('thread');
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
-  // Default: branches on RIGHT panel (branchesLeft = false). Swap icon toggles sides.
-  const [branchesLeft, setBranchesLeft] = useState(false);
+  const [showFolders, setShowFolders] = useState<boolean>(false);
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [sortState, setSortState] = useState<SortState<'title' | 'price' | 'date' | 'replies'>>({
+    field: 'title',
+    direction: 'default',
+  });
+  // Default: branches on RIGHT panel (branchesLeft = false). Swap icon toggles left <-> right and persists.
+  const [branchesLeft, setBranchesLeft] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(BRANCH_SIDE_STORAGE_KEY) === 'left';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (entryMode === 'thread') {
+      setShowFullTree(false);
+    } else if (entryMode === 'tree') {
+      setShowFullTree(true);
+    }
+  }, [entryMode, space?.id]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(BRANCH_SIDE_STORAGE_KEY, branchesLeft ? 'left' : 'right');
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [branchesLeft]);
 
   const [branchWidth, setBranchWidth] = useState<number>(() => {
     if (typeof window === 'undefined') return 350;
@@ -230,8 +288,107 @@ export function ConversationWorkspacePane({
       const kids = childrenMap.get(n.id) || [];
       return kids.some(nodeVisible);
     };
-    return rootLoops.filter(nodeVisible);
-  }, [rootLoops, queryTerm, hasFilterRules, filteredIdSet, childrenMap]);
+    return sortItemsWithState(rootLoops.filter(nodeVisible), sortState, {
+      title: { type: 'text', get: (n) => n.title },
+      price: { type: 'number', get: (n) => parseNumericPrice(n.price) },
+      date: { type: 'date', get: (n) => toSortableTimestampMs(n.updatedAt || n.createdAt) },
+      replies: { type: 'number', get: (n) => n.messageCount || 0 },
+    });
+  }, [rootLoops, queryTerm, hasFilterRules, filteredIdSet, childrenMap, sortState]);
+
+  const { rootFolders, childFoldersByParent, loopsByFolder, uncategorizedLoops } = useMemo(() => {
+    const colIdSet = new Set(collections.map((c) => c.id));
+    const childMap = new Map<string, CollectionItem[]>();
+    const roots: CollectionItem[] = [];
+    for (const c of collections) {
+      if (c.parentId && colIdSet.has(c.parentId) && c.parentId !== c.id) {
+        const list = childMap.get(c.parentId) || [];
+        list.push(c);
+        childMap.set(c.parentId, list);
+      } else {
+        roots.push(c);
+      }
+    }
+    const loopMap = new Map<string, LoopNode[]>();
+    const unsorted: LoopNode[] = [];
+    for (const loop of matchingRootLoops) {
+      if (loop.collectionId && colIdSet.has(loop.collectionId)) {
+        const list = loopMap.get(loop.collectionId) || [];
+        list.push(loop);
+        loopMap.set(loop.collectionId, list);
+      } else {
+        unsorted.push(loop);
+      }
+    }
+    return {
+      rootFolders: roots,
+      childFoldersByParent: childMap,
+      loopsByFolder: loopMap,
+      uncategorizedLoops: unsorted,
+    };
+  }, [collections, matchingRootLoops]);
+
+  const countFolderVisibleLoops = (folderId: string): number => {
+    const direct = (loopsByFolder.get(folderId) || []).length;
+    const sub = childFoldersByParent.get(folderId) || [];
+    return direct + sub.reduce((sum, s) => sum + countFolderVisibleLoops(s.id), 0);
+  };
+
+  const renderFolderTree = (folder: CollectionItem, depth: number) => {
+    const totalVisible = countFolderVisibleLoops(folder.id);
+    if ((queryTerm || hasFilterRules) && totalVisible === 0) return null;
+    const subFolders = childFoldersByParent.get(folder.id) || [];
+    const directLoops = loopsByFolder.get(folder.id) || [];
+    const isCollapsed = !queryTerm && !hasFilterRules && Boolean(collapsedFolders[folder.id]);
+
+    return (
+      <div
+        key={folder.id}
+        className={depth > 0 ? 'ml-3 pl-2 border-l border-zinc-200/80 dark:border-white/10' : ''}
+      >
+        <button
+          type="button"
+          onClick={() =>
+            setCollapsedFolders((prev) => ({
+              ...prev,
+              [folder.id]: !prev[folder.id],
+            }))
+          }
+          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-zinc-100/80 dark:hover:bg-white/6 transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-1.5 min-w-0">
+            {isCollapsed ? (
+              <ChevronRight className="w-3 h-3 text-zinc-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
+            )}
+            {isCollapsed ? (
+              <Folder className="w-3.5 h-3.5 text-[#FF2469] shrink-0" />
+            ) : (
+              <FolderOpen className="w-3.5 h-3.5 text-[#FF2469] shrink-0" />
+            )}
+            <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+              {folder.title}
+            </span>
+          </span>
+          <span className="font-mono text-[10px] text-zinc-400 tabular-nums shrink-0">
+            {totalVisible}
+          </span>
+        </button>
+
+        {!isCollapsed && (
+          <div className="mt-0.5 space-y-1 pl-2">
+            {subFolders.map((sf) => renderFolderTree(sf, depth + 1))}
+            {directLoops.map((loop) => (
+              <div key={loop.id} className="space-y-0.5">
+                {renderMiniBranch(loop, 1)}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const renderMiniBranch = (n: LoopNode, depth: number) => {
     const kids = childrenMap.get(n.id) || [];
@@ -316,8 +473,8 @@ export function ConversationWorkspacePane({
 
   const discussionBox = (
     <div
-      className={`flex-1 min-w-0 lg:h-full min-h-[540px] ${
-        mobilePane === 'thread' ? 'block' : 'hidden lg:block'
+      className={`flex-1 min-w-0 min-h-[540px] lg:min-h-0 lg:h-full ${
+        mobilePane === 'thread' ? 'flex flex-col' : 'hidden lg:flex lg:flex-col'
       }`}
     >
       {selectedNode ? (
@@ -368,7 +525,7 @@ export function ConversationWorkspacePane({
   const branchesBox = (
     <div
       style={{ ['--branch-w' as string]: `${branchWidth}px` }}
-      className={`w-full lg:w-[var(--branch-w)] shrink-0 bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl overflow-hidden flex flex-col lg:h-full ${
+      className={`w-full lg:w-[var(--branch-w)] shrink-0 bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl overflow-hidden flex flex-col lg:min-h-0 lg:h-full ${
         mobilePane === 'branches' ? 'flex max-h-[78vh] lg:max-h-none' : 'hidden lg:flex'
       }`}
     >
@@ -383,6 +540,14 @@ export function ConversationWorkspacePane({
         </div>
 
         <div className="flex items-center gap-1">
+          <SortControlButton
+            fields={BRANCH_SORT_FIELDS}
+            state={sortState}
+            onChange={setSortState}
+            align="right"
+            compact
+          />
+
           <NotionFilterButton
             value={filterState}
             onChange={onChangeFilterState}
@@ -393,9 +558,34 @@ export function ConversationWorkspacePane({
 
           <button
             type="button"
+            onClick={() => setShowFolders((v) => !v)}
+            aria-label={showFolders ? 'Hide folder tree' : 'Show folders in tree'}
+            aria-pressed={showFolders}
+            title={showFolders ? 'Hide folders' : 'Show folders in tree'}
+            className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+              showFolders
+                ? 'border-[#FF2469]/50 text-[#E11D58] dark:text-[#FF4081] bg-rose-50/70 dark:bg-[#FF2469]/15'
+                : 'border-zinc-200/80 dark:border-white/12 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-white/10'
+            }`}
+          >
+            <FolderTree className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowFullTree(true)}
+            aria-label="Open full branch tree view"
+            title="Full-page branch tree"
+            className="w-7 h-7 rounded-lg border border-zinc-200/80 dark:border-white/12 flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <ListTree className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setBranchesLeft((b) => !b)}
-            aria-label="Swap left and right panels"
-            title="Swap panel sides"
+            aria-label={branchesLeft ? 'Move branch panel to right' : 'Move branch panel to left'}
+            title={branchesLeft ? 'Move branch panel to right' : 'Move branch panel to left'}
             className={`hidden lg:flex w-7 h-7 rounded-lg border items-center justify-center transition-colors cursor-pointer ${
               branchesLeft
                 ? 'border-[#FF2469]/50 text-[#E11D58] dark:text-[#FF4081] bg-rose-50/70 dark:bg-[#FF2469]/15'
@@ -448,7 +638,7 @@ export function ConversationWorkspacePane({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto saasto-scrollbar">
+      <div className="flex-1 min-h-0 overflow-y-auto saasto-scrollbar">
         {matchingRootLoops.length === 0 ? (
           <div className="p-6 text-xs text-zinc-500 dark:text-zinc-400 text-center space-y-2.5">
             <p>{queryTerm || hasFilterRules ? 'No matching branches.' : 'No Loops yet.'}</p>
@@ -461,6 +651,22 @@ export function ConversationWorkspacePane({
                 <Plus className="w-3.5 h-3.5" />
                 Start a Loop
               </button>
+            )}
+          </div>
+        ) : showFolders && collections.length > 0 ? (
+          <div className="p-2 space-y-2">
+            {rootFolders.map((folder) => renderFolderTree(folder, 0))}
+            {uncategorizedLoops.length > 0 && (
+              <div className="pt-2 border-t border-zinc-100 dark:border-white/10 space-y-1">
+                <div className="px-2 py-1 text-[11px] font-medium text-zinc-400">
+                  Unsorted
+                </div>
+                {uncategorizedLoops.map((loop) => (
+                  <div key={loop.id} className="space-y-0.5">
+                    {renderMiniBranch(loop, 0)}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         ) : (
@@ -478,6 +684,28 @@ export function ConversationWorkspacePane({
       </div>
     </div>
   );
+
+  if (showFullTree) {
+    return (
+      <TreeOutlineView
+        nodes={filteredNodes}
+        selectedNodeId={selectedNodeId}
+        userRole={userRole}
+        filterState={filterState}
+        onChangeFilterState={onChangeFilterState}
+        members={members}
+        collections={collections}
+        onShareNewLoop={onShareNewLoop}
+        onSelectNode={(id) => {
+          onSelectNode(id);
+          setShowFullTree(false);
+          setMobilePane('thread');
+          onExitTreeMode?.();
+        }}
+        onAddChild={(nodeType, parent) => onAddChild(nodeType, parent)}
+      />
+    );
+  }
 
   return (
     <div className="space-y-3">

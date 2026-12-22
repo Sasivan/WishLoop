@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
-  Code2,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
   FileText,
+  Filter,
+  Folder,
   FolderOpen,
+  FolderTree,
   Globe,
   Hash,
   Image as ImageIcon,
@@ -12,16 +16,17 @@ import {
   Palette,
   PanelRight,
   Pencil,
-  Pin,
   Plus,
   Reply,
   Search,
   Send,
   Smile,
   Trash2,
+  User as UserIcon,
   Users,
   X,
 } from 'lucide-react';
+import { getUserPublicProfile } from '../../services/wishloopService';
 import type {
   ChatChannel,
   ChatMessage,
@@ -30,12 +35,20 @@ import type {
   DirectChat,
   FriendRecord,
   LoopNode,
+  ProfileTarget,
   Space,
   SpaceMember,
+  UserPublicProfile,
 } from '../../types/wishloop';
+import {
+  sortItemsWithState,
+  type SortFieldOption,
+  type SortState,
+} from '../../utils/sortEngine';
 import { formatPriceDisplay, isSafeHttpUrl } from '../../utils/urlSafety';
-import { CODE_LANGUAGES, CODE_THEMES, EMOJI_CATEGORIES, type CodeThemeOption } from '../home/homeCanvasTypes';
+import { EMOJI_CATEGORIES } from '../home/homeCanvasTypes';
 import { SmartImage } from '../SmartImage';
+import { SortControlButton } from '../ui/SortControlButton';
 import { UserAvatar } from '../ui/UserAvatar';
 import {
   CHAT_ACCENTS,
@@ -83,12 +96,19 @@ export interface MessagesPageProps {
   onEditMessage: (msg: ChatMessage, nextBody: string) => Promise<void>;
   onDeleteMessage: (msg: ChatMessage) => Promise<void>;
   onToggleReaction: (msg: ChatMessage, emoji: string) => Promise<void>;
-  onTogglePin: (msg: ChatMessage) => Promise<void>;
+  onTogglePin?: (msg: ChatMessage) => Promise<void>;
   onOpenNode: (nodeId: string) => void;
   onOpenFolder: (collectionId: string) => void;
+  onOpenProfile?: (target: ProfileTarget) => void;
+  isDemo?: boolean;
 }
 
 const QUICK_REACTIONS = ['👍', '❤️', '🔥', '✅', '👀', '🎯'];
+
+const MSG_SORT_FIELDS: readonly SortFieldOption<'date' | 'author'>[] = [
+  { id: 'date', label: 'Date', type: 'date' },
+  { id: 'author', label: 'Sender', type: 'text' },
+];
 
 type DraftAttachment = {
   kind: 'node' | 'collection';
@@ -190,9 +210,11 @@ export function MessagesPage({
   onEditMessage,
   onDeleteMessage,
   onToggleReaction,
-  onTogglePin,
+  onTogglePin: _onTogglePin,
   onOpenNode,
   onOpenFolder,
+  onOpenProfile,
+  isDemo = false,
 }: MessagesPageProps) {
   // Style & theme preferences (persisted locally)
   const [stylePrefs, setStylePrefs] = useState<ChatStylePrefs>(() => loadChatStylePrefs());
@@ -210,12 +232,27 @@ export function MessagesPage({
   const [sidebarQuery, setSidebarQuery] = useState('');
   const [chatSearch, setChatSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [filterTab, setFilterTab] = useState<'all' | 'pinned' | 'items' | 'code'>('all');
+  const [filterTab, setFilterTab] = useState<'all' | 'items' | 'images'>('all');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [msgSortState, setMsgSortState] = useState<SortState<'date' | 'author'>>({
+    field: 'date',
+    direction: 'default',
+  });
   const [styleOpen, setStyleOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(true);
-  const [drawerTab, setDrawerTab] = useState<'members' | 'pinned' | 'library'>('members');
-  const [libraryQuery, setLibraryQuery] = useState('');
-  const [libraryFilter, setLibraryFilter] = useState<'all' | 'folders' | 'sites'>('all');
+  const [drawerTab, setDrawerTab] = useState<'members' | 'tree'>('members');
+  const [profilePeer, setProfilePeer] = useState<{
+    uid: string;
+    displayName: string;
+    photoUrl?: string;
+    role?: string;
+    username?: string;
+  } | null>(null);
+  const [profileTab, setProfileTab] = useState<'profile' | 'media' | 'shared'>('profile');
+  const [peerDetails, setPeerDetails] = useState<Partial<UserPublicProfile> | null>(null);
+  const [peerDetailsLoading, setPeerDetailsLoading] = useState(false);
+  const [treeQuery, setTreeQuery] = useState('');
+  const [collapsedTreeFolders, setCollapsedTreeFolders] = useState<Record<string, boolean>>({});
 
   // Create channel modal
   const [newChannelOpen, setNewChannelOpen] = useState(false);
@@ -254,11 +291,13 @@ export function MessagesPage({
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const composerPopoverAreaRef = useRef<HTMLDivElement | null>(null);
   const stylePopoverRef = useRef<HTMLDivElement | null>(null);
+  const filterPopoverRef = useRef<HTMLDivElement | null>(null);
 
   const closeAllPopovers = () => {
     setEmojiOpen(false);
     setItemPickerOpen(false);
     setStyleOpen(false);
+    setFilterOpen(false);
     setReactMenuMsgId(null);
     setReactFullEmojiMsgId(null);
   };
@@ -280,6 +319,35 @@ export function MessagesPage({
   }, [activeTarget.kind, activeTarget.id]);
 
   useEffect(() => {
+    if (!profilePeer) {
+      setPeerDetails(null);
+      setPeerDetailsLoading(false);
+      return;
+    }
+    setProfileTab('profile');
+    if (isDemo) {
+      setPeerDetails(null);
+      setPeerDetailsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setPeerDetailsLoading(true);
+    void getUserPublicProfile(profilePeer.uid)
+      .then((res) => {
+        if (!cancelled) setPeerDetails(res);
+      })
+      .catch(() => {
+        if (!cancelled) setPeerDetails(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPeerDetailsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profilePeer, isDemo]);
+
+  useEffect(() => {
     if (searchOpen) {
       window.setTimeout(() => searchInputRef.current?.focus(), 0);
     }
@@ -291,6 +359,7 @@ export function MessagesPage({
       emojiOpen ||
       itemPickerOpen ||
       styleOpen ||
+      filterOpen ||
       Boolean(reactMenuMsgId) ||
       Boolean(reactFullEmojiMsgId);
 
@@ -325,6 +394,13 @@ export function MessagesPage({
       ) {
         setStyleOpen(false);
       }
+      if (
+        filterOpen &&
+        filterPopoverRef.current &&
+        !filterPopoverRef.current.contains(target)
+      ) {
+        setFilterOpen(false);
+      }
       if (reactMenuMsgId || reactFullEmojiMsgId) {
         const el = e.target as HTMLElement | null;
         if (!el?.closest('[data-reaction-popover="true"]')) {
@@ -340,7 +416,7 @@ export function MessagesPage({
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onPointerDown);
     };
-  }, [emojiOpen, itemPickerOpen, styleOpen, reactMenuMsgId, reactFullEmojiMsgId, searchOpen, editingMsgId, replyTo]);
+  }, [emojiOpen, itemPickerOpen, styleOpen, filterOpen, reactMenuMsgId, reactFullEmojiMsgId, searchOpen, editingMsgId, replyTo]);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const colMap = useMemo(() => new Map(collections.map((c) => [c.id, c])), [collections]);
@@ -415,23 +491,73 @@ export function MessagesPage({
 
   const filteredMessages = useMemo(() => {
     const q = chatSearch.trim().toLowerCase();
-    return messages.filter((m) => {
-      if (filterTab === 'pinned' && !m.pinned) return false;
-      if (filterTab === 'items' && m.messageKind !== 'item' && m.messageKind !== 'image') return false;
-      if (filterTab === 'code' && m.messageKind !== 'code') return false;
+    const list = messages.filter((m) => {
+      if (filterTab === 'items' && m.messageKind !== 'item') return false;
+      if (filterTab === 'images' && m.messageKind !== 'image') return false;
       if (q) {
         const hit =
           m.body.toLowerCase().includes(q) ||
           m.authorName.toLowerCase().includes(q) ||
-          m.attachmentTitle.toLowerCase().includes(q) ||
-          (m.codeLanguage || '').toLowerCase().includes(q);
+          m.attachmentTitle.toLowerCase().includes(q);
         if (!hit) return false;
       }
       return true;
     });
-  }, [messages, filterTab, chatSearch]);
+    return sortItemsWithState(list, msgSortState, {
+      date: { type: 'date', get: (m) => m.createdAt },
+      author: { type: 'text', get: (m) => m.authorName },
+    });
+  }, [messages, filterTab, chatSearch, msgSortState]);
 
-  const pinnedMessages = useMemo(() => messages.filter((m) => m.pinned), [messages]);
+  const openPersonDrawer = (person: {
+    uid: string;
+    displayName: string;
+    photoUrl?: string;
+    role?: string;
+    username?: string;
+  }) => {
+    if (!person.uid) return;
+    const mem = members.find((m) => m.uid === person.uid);
+    const fr = friends.find((f) => f.uid === person.uid);
+    setProfilePeer({
+      uid: person.uid,
+      displayName: person.displayName || mem?.displayName || fr?.displayName || 'Member',
+      photoUrl: person.photoUrl || mem?.photoUrl || fr?.photoUrl || '',
+      role: person.role || mem?.role || (fr ? 'friend' : ''),
+      username: person.username || fr?.username || '',
+    });
+    setDrawerOpen(true);
+  };
+
+  const peerSharedMedia = useMemo(() => {
+    if (!profilePeer) return [];
+    return messages.filter(
+      (m) =>
+        m.authorId === profilePeer.uid &&
+        m.messageKind === 'image' &&
+        m.attachmentUrl &&
+        isSafeHttpUrl(m.attachmentUrl)
+    );
+  }, [messages, profilePeer]);
+
+  const peerSharedContent = useMemo(() => {
+    if (!profilePeer) return { cols: [] as CollectionItem[], nodes: [] as LoopNode[] };
+    const msgRefNodes = new Set<string>();
+    const msgRefCols = new Set<string>();
+    for (const m of messages) {
+      if (m.authorId === profilePeer.uid && m.messageKind === 'item' && m.attachmentRefId) {
+        if (m.attachmentRefKind === 'collection') msgRefCols.add(m.attachmentRefId);
+        else msgRefNodes.add(m.attachmentRefId);
+      }
+    }
+    const cols = collections.filter(
+      (c) => msgRefCols.has(c.id) || c.createdBy === profilePeer.uid
+    );
+    const sharedNodes = nodes.filter(
+      (n) => msgRefNodes.has(n.id) || n.sharerId === profilePeer.uid
+    );
+    return { cols, nodes: sharedNodes };
+  }, [messages, collections, nodes, profilePeer]);
 
   const filterSpaceDatabase = (query: string, tab: 'all' | 'folders' | 'sites') => {
     const q = query.trim().toLowerCase();
@@ -462,10 +588,67 @@ export function MessagesPage({
     [collections, nodes, itemPickerQuery, itemPickerTab]
   );
 
-  const libraryResults = useMemo(
-    () => filterSpaceDatabase(libraryQuery, libraryFilter),
-    [collections, nodes, libraryQuery, libraryFilter]
-  );
+  const treeData = useMemo(() => {
+    const q = treeQuery.trim().toLowerCase();
+    const colIdSet = new Set(collections.map((c) => c.id));
+    const childCols = new Map<string, CollectionItem[]>();
+    const rootCols: CollectionItem[] = [];
+    for (const c of collections) {
+      if (c.parentId && colIdSet.has(c.parentId) && c.parentId !== c.id) {
+        const list = childCols.get(c.parentId) || [];
+        list.push(c);
+        childCols.set(c.parentId, list);
+      } else {
+        rootCols.push(c);
+      }
+    }
+
+    const nodesByCol = new Map<string, LoopNode[]>();
+    const unfiledNodes: LoopNode[] = [];
+    for (const n of nodes) {
+      if (n.collectionId && colIdSet.has(n.collectionId)) {
+        const list = nodesByCol.get(n.collectionId) || [];
+        list.push(n);
+        nodesByCol.set(n.collectionId, list);
+      } else {
+        unfiledNodes.push(n);
+      }
+    }
+
+    const matchesNode = (n: LoopNode) =>
+      !q ||
+      n.title.toLowerCase().includes(q) ||
+      (n.source || '').toLowerCase().includes(q) ||
+      (n.url || '').toLowerCase().includes(q);
+
+    const hasMatchInCol = (colId: string, seen = new Set<string>()): boolean => {
+      if (seen.has(colId)) return false;
+      seen.add(colId);
+      const col = colMap.get(colId);
+      if (col && (!q || col.title.toLowerCase().includes(q))) return true;
+      const directNodes = nodesByCol.get(colId) || [];
+      if (directNodes.some(matchesNode)) return true;
+      const subCols = childCols.get(colId) || [];
+      return subCols.some((sub) => hasMatchInCol(sub.id, seen));
+    };
+
+    const byTitle = <T extends { title: string }>(a: T, b: T) =>
+      a.title.localeCompare(b.title);
+
+    rootCols.sort(byTitle);
+    childCols.forEach((list) => list.sort(byTitle));
+    nodesByCol.forEach((list) => list.sort(byTitle));
+    unfiledNodes.sort(byTitle);
+
+    return {
+      rootCols: q ? rootCols.filter((c) => hasMatchInCol(c.id)) : rootCols,
+      childCols,
+      nodesByCol,
+      unfiledNodes: q ? unfiledNodes.filter(matchesNode) : unfiledNodes,
+      matchesNode,
+      hasMatchInCol,
+    };
+  }, [collections, nodes, treeQuery, colMap]);
 
   const emojiItems = useMemo(() => {
     const q = emojiQuery.trim().toLowerCase();
@@ -487,6 +670,7 @@ export function MessagesPage({
 
   const handleToggleSearch = () => {
     setStyleOpen(false);
+    setFilterOpen(false);
     setSearchOpen((prev) => {
       if (prev) {
         setChatSearch('');
@@ -494,10 +678,6 @@ export function MessagesPage({
       }
       return true;
     });
-  };
-
-  const handlePickFilterTab = (tab: 'all' | 'pinned' | 'items' | 'code') => {
-    setFilterTab((prev) => (prev === tab && tab !== 'all' ? 'all' : tab));
   };
 
   const handleInsertEmoji = (char: string) => {
@@ -910,38 +1090,103 @@ export function MessagesPage({
         <header className="px-4 h-13 border-b border-zinc-200 dark:border-white/10 flex items-center justify-between gap-2 shrink-0 relative">
           <div className="flex items-center gap-2.5 min-w-0">
             {activeDmPeer ? (
-              <CompactAvatar name={activeDmPeer.displayName} photoUrl={activeDmPeer.photoUrl} size="sm" />
+              <button
+                type="button"
+                onClick={() =>
+                  openPersonDrawer({
+                    uid: activeDmPeer.uid,
+                    displayName: activeDmPeer.displayName,
+                    photoUrl: activeDmPeer.photoUrl,
+                  })
+                }
+                aria-label={`View ${activeDmPeer.displayName}'s profile`}
+                className="flex items-center gap-2.5 min-w-0 text-left group cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2469]/45 pr-1"
+              >
+                <CompactAvatar name={activeDmPeer.displayName} photoUrl={activeDmPeer.photoUrl} size="sm" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate group-hover:text-[#E11D58] dark:group-hover:text-[#FF4081] transition-colors">
+                    {headerTitle}
+                  </div>
+                  <div className="text-[11px] text-zinc-400 truncate hidden sm:block">
+                    {headerSubtitle}
+                  </div>
+                </div>
+              </button>
             ) : (
-              <Hash className={`w-4 h-4 shrink-0 ${accentTheme.activeTextClass}`} />
+              <>
+                <Hash className={`w-4 h-4 shrink-0 ${accentTheme.activeTextClass}`} />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                    {headerTitle}
+                  </div>
+                  <div className="text-[11px] text-zinc-400 truncate hidden sm:block">
+                    {headerSubtitle}
+                  </div>
+                </div>
+              </>
             )}
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
-                {headerTitle}
-              </div>
-              <div className="text-[11px] text-zinc-400 truncate hidden sm:block">
-                {headerSubtitle}
-              </div>
-            </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* Segmented Filter Tabs (clicking active tab again toggles back to All) */}
-            <div className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-white/8">
-              {(['all', 'pinned', 'items', 'code'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => handlePickFilterTab(tab)}
-                  aria-pressed={filterTab === tab}
-                  className={`px-2 h-6 rounded-md text-[11px] font-medium capitalize cursor-pointer whitespace-nowrap transition-colors ${
-                    filterTab === tab
-                      ? 'bg-white dark:bg-white/15 text-zinc-900 dark:text-white shadow-xs'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
-                  }`}
-                >
-                  {tab === 'items' ? 'Library' : tab}
-                </button>
-              ))}
+            {/* Universal Sort / Filter / Search Icon Cluster */}
+            <SortControlButton
+              state={msgSortState}
+              fields={MSG_SORT_FIELDS}
+              onChange={setMsgSortState}
+              compact
+            />
+
+            <div ref={filterPopoverRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterOpen((v) => !v);
+                  setStyleOpen(false);
+                  setEmojiOpen(false);
+                  setItemPickerOpen(false);
+                }}
+                title="Filter messages"
+                aria-label="Filter messages"
+                aria-expanded={filterOpen}
+                className={`relative w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                  filterOpen || filterTab !== 'all'
+                    ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
+                    : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/8'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5" />
+                {filterTab !== 'all' && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#FF2469]" />
+                )}
+              </button>
+
+              {filterOpen && (
+                <div className="absolute right-0 top-full mt-2 w-44 rounded-xl border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0D0D12] shadow-2xl p-1.5 z-50 space-y-0.5">
+                  {(
+                    [
+                      ['all', 'All messages'],
+                      ['items', 'Shared items'],
+                      ['images', 'Images'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setFilterTab(id);
+                        setFilterOpen(false);
+                      }}
+                      className={`w-full px-2.5 h-7 rounded-lg text-left text-xs font-medium cursor-pointer transition-colors ${
+                        filterTab === id
+                          ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
+                          : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/8'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Search Toggle */}
@@ -966,6 +1211,7 @@ export function MessagesPage({
                 type="button"
                 onClick={() => {
                   setStyleOpen((v) => !v);
+                  setFilterOpen(false);
                   setEmojiOpen(false);
                   setItemPickerOpen(false);
                 }}
@@ -1087,54 +1333,6 @@ export function MessagesPage({
                       </select>
                     </div>
                   </div>
-
-                  {/* Code Block Appearance */}
-                  <div className="pt-2.5 border-t border-zinc-100 dark:border-white/10 space-y-2">
-                    <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                      Code block style
-                    </div>
-                    <select
-                      value={stylePrefs.codeTheme}
-                      onChange={(e) =>
-                        patchStylePrefs({ codeTheme: e.target.value as CodeThemeOption })
-                      }
-                      className="w-full h-7 px-2 rounded-lg border border-zinc-200 dark:border-white/12 bg-zinc-50 dark:bg-[#14141B] text-[11px] text-zinc-900 dark:text-white focus:outline-none"
-                    >
-                      {(Object.keys(CODE_THEMES) as CodeThemeOption[]).map((t) => (
-                        <option key={t} value={t}>
-                          {CODE_THEMES[t].label}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchStylePrefs({ codeLineNumbers: !stylePrefs.codeLineNumbers })
-                        }
-                        className={`flex-1 h-7 rounded-lg border text-[11px] font-medium cursor-pointer ${
-                          stylePrefs.codeLineNumbers
-                            ? accentTheme.activeBorderBgClass
-                            : 'border-zinc-200 dark:border-white/12 text-zinc-500'
-                        }`}
-                      >
-                        Line numbers
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchStylePrefs({ codeWordWrap: !stylePrefs.codeWordWrap })
-                        }
-                        className={`flex-1 h-7 rounded-lg border text-[11px] font-medium cursor-pointer ${
-                          stylePrefs.codeWordWrap
-                            ? accentTheme.activeBorderBgClass
-                            : 'border-zinc-200 dark:border-white/12 text-zinc-500'
-                        }`}
-                      >
-                        Word wrap
-                      </button>
-                    </div>
-                  </div>
                 </div>
               )}
             </div>
@@ -1201,7 +1399,7 @@ export function MessagesPage({
               type="text"
               value={chatSearch}
               onChange={(e) => setChatSearch(e.target.value)}
-              placeholder="Search messages, people, folders, or code..."
+              placeholder="Search messages, people, or folders..."
               className="flex-1 min-w-0 text-xs bg-transparent text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none"
             />
             {chatSearch && (
@@ -1239,7 +1437,7 @@ export function MessagesPage({
               <p className="text-xs max-w-xs">
                 {chatSearch || filterTab !== 'all'
                   ? 'Try clearing your search or switching back to All.'
-                  : `Start the conversation in ${activeDmPeer ? activeDmPeer.displayName : `#${headerTitle}`}, pin a Space folder or site, or share a read-only code snippet.`}
+                  : `Start the conversation in ${activeDmPeer ? activeDmPeer.displayName : `#${headerTitle}`} or send a folder or site from the tree panel.`}
               </p>
               {(chatSearch || filterTab !== 'all') && (
                 <button
@@ -1267,8 +1465,6 @@ export function MessagesPage({
                   prev &&
                   prev.authorId === msg.authorId &&
                   !msg.replyToId &&
-                  !prev.pinned &&
-                  !msg.pinned &&
                   closeInTime
               );
               const isMine = Boolean(currentUserId && msg.authorId === currentUserId);
@@ -1309,7 +1505,20 @@ export function MessagesPage({
                           </div>
                         ) : (
                           <div className="pt-0.5 shrink-0">
-                            <CompactAvatar name={msg.authorName} photoUrl={msg.authorPhoto} />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPersonDrawer({
+                                  uid: msg.authorId,
+                                  displayName: msg.authorName,
+                                  photoUrl: msg.authorPhoto,
+                                })
+                              }
+                              aria-label={`View ${isMine ? 'your' : `${msg.authorName}'s`} profile`}
+                              className="rounded-lg cursor-pointer hover:opacity-85 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2469]/45"
+                            >
+                              <CompactAvatar name={msg.authorName} photoUrl={msg.authorPhoto} />
+                            </button>
                           </div>
                         ))}
 
@@ -1325,22 +1534,24 @@ export function MessagesPage({
                               alignRight ? 'flex-row-reverse' : 'flex-row'
                             }`}
                           >
-                            <span className="font-semibold text-zinc-900 dark:text-white truncate">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPersonDrawer({
+                                  uid: msg.authorId,
+                                  displayName: msg.authorName,
+                                  photoUrl: msg.authorPhoto,
+                                })
+                              }
+                              className="font-semibold text-zinc-900 dark:text-white hover:text-[#E11D58] dark:hover:text-[#FF4081] truncate cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2469]/45 rounded"
+                            >
                               {isMine ? 'You' : msg.authorName}
-                            </span>
+                            </button>
                             <span className="text-[10px] font-mono tabular-nums text-zinc-400 shrink-0">
                               {formatTime(msg.createdAt)}
                             </span>
                             {msg.edited && (
                               <span className="text-[10px] text-zinc-400">Edited</span>
-                            )}
-                            {msg.pinned && (
-                              <span
-                                className={`inline-flex items-center gap-0.5 text-[10px] font-medium ${accentTheme.activeTextClass}`}
-                              >
-                                <Pin className="w-2.5 h-2.5" />
-                                Pinned
-                              </span>
                             )}
                           </div>
                         )}
@@ -1437,22 +1648,6 @@ export function MessagesPage({
                               <Reply className="w-3.5 h-3.5" />
                             </button>
 
-                            {(canEditChannels || activeTarget.kind === 'dm') && (
-                              <button
-                                type="button"
-                                title={msg.pinned ? 'Unpin' : 'Pin message'}
-                                aria-label={msg.pinned ? 'Unpin message' : 'Pin message'}
-                                onClick={() => void onTogglePin(msg)}
-                                className={`w-6 h-6 rounded flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer ${
-                                  msg.pinned
-                                    ? accentTheme.activeTextClass
-                                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
-                                }`}
-                              >
-                                <Pin className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-
                             {isMine &&
                               (msg.messageKind === 'text' || msg.messageKind === 'code') && (
                                 <button
@@ -1542,10 +1737,8 @@ export function MessagesPage({
                                         ? `${accentTheme.ownBubbleClass} rounded-tr-sm`
                                         : 'bg-zinc-100/90 dark:bg-[#13131A] border-zinc-200/80 dark:border-white/10 rounded-tl-sm'
                                     }`
-                                  : msg.pinned
-                                  ? 'rounded-xl bg-rose-50/45 dark:bg-[#FF2469]/[0.06] px-2.5 py-1.5'
                                   : ''
-                              } ${msg.pinned && isBubbles ? 'ring-1 ring-[#FF2469]/40' : ''}`}
+                              }`}
                             >
                               {msg.replyToId && (
                                 <div
@@ -1725,69 +1918,23 @@ export function MessagesPage({
           )}
 
           <div className="rounded-xl border border-zinc-200 dark:border-white/12 bg-zinc-50/60 dark:bg-[#0E0E13] focus-within:border-[#FF2469] transition-colors">
-            {composerKind === 'code' && (
-              <div className="px-3 py-1.5 border-b border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Code2 className="w-3.5 h-3.5 text-[#FF2469] shrink-0" />
-                  <input
-                    type="text"
-                    value={codeTitle}
-                    onChange={(e) => setCodeTitle(e.target.value)}
-                    placeholder={`snippet.${codeLang}`}
-                    className="w-28 h-6 px-2 rounded bg-white dark:bg-[#16161E] border border-zinc-200 dark:border-white/10 font-mono text-[10px] text-zinc-900 dark:text-white focus:outline-none"
-                  />
-                  <select
-                    value={codeLang}
-                    onChange={(e) => setCodeLang(e.target.value)}
-                    className="h-6 font-mono text-[10px] bg-white dark:bg-[#16161E] border border-zinc-200 dark:border-white/10 rounded px-1.5 focus:outline-none cursor-pointer"
-                  >
-                    {CODE_LANGUAGES.map((lang) => (
-                      <option key={lang} value={lang}>
-                        {lang}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <span className="text-[10px] text-zinc-400 hidden sm:inline">
-                    Static text only · Never runs
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setComposerKind('text')}
-                    className="text-[10px] text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-                  >
-                    Exit code
-                  </button>
-                </div>
-              </div>
-            )}
-
             <textarea
               ref={composerRef}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (
-                  e.key === 'Enter' &&
-                  ((composerKind === 'code' && (e.metaKey || e.ctrlKey)) ||
-                    (composerKind !== 'code' && !e.shiftKey))
-                ) {
+                if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   void handleSend();
                 }
               }}
-              rows={composerKind === 'code' ? 4 : 2}
+              rows={2}
               placeholder={
-                composerKind === 'code'
-                  ? 'Paste formatted code (Ctrl/Cmd + Enter to send)...'
-                  : draftAttachment
+                draftAttachment
                   ? `Add a note about ${draftAttachment.title}...`
                   : `Message ${activeDmPeer ? activeDmPeer.displayName : `#${headerTitle}`} as ${currentUserName}`
               }
-              className={`w-full resize-none px-3 pt-2.5 pb-1 bg-transparent text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none ${
-                composerKind === 'code' ? 'font-mono' : ''
-              }`}
+              className="w-full resize-none px-3 pt-2.5 pb-1 bg-transparent text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none"
             />
 
             <div className="px-2 pb-2 flex items-center justify-between gap-2">
@@ -1810,25 +1957,6 @@ export function MessagesPage({
                   }`}
                 >
                   <Smile className="w-4 h-4" />
-                </button>
-
-                {/* Static Code Snippet Toggle */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setComposerKind((prev) => (prev === 'code' ? 'text' : 'code'));
-                    setDraftAttachment(null);
-                  }}
-                  title="Read-only code snippet"
-                  aria-label="Toggle code snippet mode"
-                  aria-pressed={composerKind === 'code'}
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
-                    composerKind === 'code'
-                      ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-200/60 dark:hover:bg-white/10'
-                  }`}
-                >
-                  <Code2 className="w-4 h-4" />
                 </button>
 
                 {/* Image Link Toggle */}
@@ -2101,245 +2229,522 @@ export function MessagesPage({
         </div>
       </section>
 
-      {/* RIGHT DRAWER: Members, Pinned, Space Library */}
-      {drawerOpen && (
-        <aside className="hidden xl:flex w-68 shrink-0 border-l border-zinc-200 dark:border-white/10 flex-col bg-zinc-50/40 dark:bg-[#0A0A0D]">
-          <div className="px-2.5 h-13 border-b border-zinc-200 dark:border-white/10 flex items-center gap-1 shrink-0">
-            {(
-              [
-                ['members', 'Members', Users],
-                ['pinned', 'Pinned', Pin],
-                ['library', 'Library', FolderOpen],
-              ] as const
-            ).map(([id, label, Icon]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setDrawerTab(id)}
-                className={`flex-1 h-7 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
-                  drawerTab === id
-                    ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
-                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
-                }`}
-              >
-                <Icon className="w-3 h-3" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 min-h-0 overflow-y-auto saasto-scrollbar p-3 space-y-2">
-            {drawerTab === 'members' &&
-              members.map((m) => (
-                <div
-                  key={m.uid}
-                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/6"
+      {/* RIGHT DRAWER: Profile Panel (Instagram-inspired) or Members / Space Library */}
+      {(drawerOpen || profilePeer) && (
+        <aside
+          className={`${
+            profilePeer
+              ? 'flex fixed inset-y-0 right-0 z-50 w-80 max-w-[92vw] shadow-2xl xl:static xl:z-auto xl:w-72 xl:shadow-none'
+              : 'hidden xl:flex w-68'
+          } shrink-0 border-l border-zinc-200 dark:border-white/10 flex-col bg-white xl:bg-zinc-50/40 dark:bg-[#0A0A0D]`}
+        >
+          {profilePeer ? (
+            <>
+              <div className="px-3.5 h-13 border-b border-zinc-200 dark:border-white/10 flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <UserIcon className="w-3.5 h-3.5 text-[#FF2469] shrink-0" />
+                  <span className="text-xs font-semibold text-zinc-900 dark:text-white truncate">
+                    Profile
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setProfilePeer(null)}
+                  aria-label="Close profile panel"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer shrink-0"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CompactAvatar name={m.displayName} photoUrl={m.photoUrl} size="sm" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-zinc-900 dark:text-white truncate">
-                        {m.displayName}
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto saasto-scrollbar">
+                {/* Identity Summary */}
+                <div className="p-4 text-center space-y-2.5 border-b border-zinc-100 dark:border-white/8">
+                  <div className="flex justify-center">
+                    <UserAvatar
+                      name={peerDetails?.displayName || profilePeer.displayName}
+                      photoUrl={peerDetails?.photoUrl || profilePeer.photoUrl}
+                      size="lg"
+                      shape="circle"
+                      accent={profilePeer.uid === currentUserId}
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                      {peerDetails?.displayName || profilePeer.displayName}
+                    </div>
+                    {(peerDetails?.username || profilePeer.username) && (
+                      <div className="font-mono text-[11px] text-zinc-400 truncate">
+                        @{peerDetails?.username || profilePeer.username}
                       </div>
-                      <div className="text-[10px] text-zinc-400 capitalize">{m.role}</div>
-                    </div>
+                    )}
+                    {profilePeer.role && (
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-400">
+                        {profilePeer.role}
+                      </div>
+                    )}
                   </div>
-                  {m.uid !== currentUserId && (
-                    <button
-                      type="button"
-                      title={`Message ${m.displayName}`}
-                      onClick={() =>
-                        void onStartDirectChat({
-                          uid: m.uid,
-                          displayName: m.displayName,
-                          photoUrl: m.photoUrl,
-                        })
-                      }
-                      className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-[#FF2469] cursor-pointer shrink-0"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
 
-            {drawerTab === 'pinned' &&
-              (pinnedMessages.length === 0 ? (
-                <div className="py-8 text-center text-xs text-zinc-400">
-                  No pinned messages yet. Hover any message and click the pin icon.
-                </div>
-              ) : (
-                pinnedMessages.map((pm) => (
-                  <div
-                    key={pm.id}
-                    className="p-2.5 rounded-lg border border-zinc-200 dark:border-white/10 bg-white dark:bg-[#101016] space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
-                      <span className="font-semibold text-zinc-700 dark:text-zinc-200 truncate">
-                        {pm.authorId === currentUserId ? 'You' : pm.authorName}
-                      </span>
-                      <span className="font-mono tabular-nums shrink-0">
-                        {formatTime(pm.createdAt)}
-                      </span>
-                    </div>
-                    <p className="text-xs text-zinc-600 dark:text-zinc-300 line-clamp-3">
-                      {pm.attachmentTitle && pm.messageKind === 'item'
-                        ? pm.attachmentTitle
-                        : pm.body}
-                    </p>
-                    <div className="flex items-center justify-between pt-1 border-t border-zinc-100 dark:border-white/8 text-[10px]">
-                      {pm.attachmentRefId ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            pm.attachmentRefKind === 'collection'
-                              ? onOpenFolder(pm.attachmentRefId)
-                              : onOpenNode(pm.attachmentRefId)
-                          }
-                          className="font-medium text-zinc-600 dark:text-zinc-300 hover:text-[#FF2469] inline-flex items-center gap-0.5 cursor-pointer"
-                        >
-                          Open <ArrowUpRight className="w-3 h-3" />
-                        </button>
-                      ) : (
-                        <span className="text-zinc-400 capitalize">{pm.messageKind}</span>
+                  {peerDetailsLoading ? (
+                    <div className="text-[11px] text-zinc-400">Loading profile…</div>
+                  ) : (
+                    <>
+                      {peerDetails?.headline && (
+                        <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                          {peerDetails.headline}
+                        </p>
                       )}
-                      {(canEditChannels || activeTarget.kind === 'dm') && (
-                        <button
-                          type="button"
-                          onClick={() => void onTogglePin(pm)}
-                          className="text-zinc-400 hover:text-rose-500 cursor-pointer"
-                        >
-                          Unpin
-                        </button>
+                      {peerDetails?.bio && (
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                          {peerDetails.bio}
+                        </p>
                       )}
-                    </div>
+                    </>
+                  )}
+
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    {profilePeer.uid !== currentUserId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onStartDirectChat({
+                            uid: profilePeer.uid,
+                            displayName: peerDetails?.displayName || profilePeer.displayName,
+                            photoUrl: peerDetails?.photoUrl || profilePeer.photoUrl,
+                          })
+                        }
+                        className="h-7 px-3 rounded-lg bg-[#FF2469] text-white text-xs font-medium hover:bg-[#E11D58] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <MessageSquare className="w-3 h-3" />
+                        <span>Message</span>
+                      </button>
+                    )}
+                    {onOpenProfile && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenProfile({
+                            uid: profilePeer.uid,
+                            displayName: peerDetails?.displayName || profilePeer.displayName,
+                            username: peerDetails?.username || profilePeer.username,
+                            photoUrl: peerDetails?.photoUrl || profilePeer.photoUrl,
+                          })
+                        }
+                        className="h-7 px-3 rounded-lg border border-zinc-200 dark:border-white/15 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/8 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>Full profile</span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
-                ))
-              ))}
-
-            {drawerTab === 'library' && (
-              <div className="space-y-2.5">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={libraryQuery}
-                    onChange={(e) => setLibraryQuery(e.target.value)}
-                    placeholder="Filter folders & sites..."
-                    className="w-full h-8 pl-8 pr-7 rounded-lg border border-zinc-200 dark:border-white/10 bg-white dark:bg-[#111118] text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-[#FF2469]"
-                  />
-                  {libraryQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setLibraryQuery('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
                 </div>
 
-                <div className="flex items-center gap-1 p-0.5 rounded-lg bg-zinc-200/60 dark:bg-white/8">
-                  {(['all', 'folders', 'sites'] as const).map((t) => (
+                {/* Profile Tabs */}
+                <div className="px-2.5 py-2 border-b border-zinc-100 dark:border-white/8 flex items-center gap-1">
+                  {(
+                    [
+                      ['profile', 'Profile'],
+                      ['media', `Media (${peerSharedMedia.length})`],
+                      ['shared', `Shared (${peerSharedContent.cols.length + peerSharedContent.nodes.length})`],
+                    ] as const
+                  ).map(([id, label]) => (
                     <button
-                      key={t}
+                      key={id}
                       type="button"
-                      onClick={() => setLibraryFilter(t)}
-                      className={`flex-1 h-6 rounded text-[10px] font-medium capitalize cursor-pointer ${
-                        libraryFilter === t
-                          ? 'bg-white dark:bg-white/15 text-zinc-900 dark:text-white shadow-xs'
-                          : 'text-zinc-500'
+                      onClick={() => setProfileTab(id)}
+                      className={`flex-1 h-7 rounded-md text-[11px] font-medium whitespace-nowrap px-1 cursor-pointer transition-colors ${
+                        profileTab === id
+                          ? 'bg-zinc-900 text-white dark:bg-white/15 dark:text-white'
+                          : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
                       }`}
                     >
-                      {t}
+                      {label}
                     </button>
                   ))}
                 </div>
 
-                <div className="space-y-1.5">
-                  {libraryResults.cols.map((c) => {
-                    const count = nodes.filter((n) => n.collectionId === c.id).length;
-                    const refData: DraftAttachment = {
-                      kind: 'collection',
-                      id: c.id,
-                      title: c.title,
-                      subtitle: `${c.kind === 'page' ? 'Page' : 'Folder'} · ${count} items`,
-                    };
-                    return (
-                      <div
-                        key={c.id}
-                        className="p-2 rounded-lg border border-zinc-200 dark:border-white/10 bg-white dark:bg-[#101016] flex items-center justify-between gap-2"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onOpenFolder(c.id)}
-                          className="min-w-0 flex-1 text-left flex items-center gap-2 cursor-pointer"
-                        >
-                          <FolderOpen className="w-3.5 h-3.5 text-[#FF2469] shrink-0" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-zinc-900 dark:text-white truncate">
-                              {c.title}
-                            </div>
-                            <div className="text-[10px] text-zinc-400 truncate">
-                              {refData.subtitle}
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          title="Send folder to chat"
-                          onClick={() => void handleQuickSendRef(refData)}
-                          className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-[#FF2469] hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer shrink-0"
-                        >
-                          <Send className="w-3 h-3" />
-                        </button>
+                <div className="p-3 space-y-2.5">
+                  {profileTab === 'profile' && (
+                    <div className="space-y-2 text-xs text-zinc-600 dark:text-zinc-300">
+                      <div className="p-2.5 rounded-lg border border-zinc-200/80 dark:border-white/10 bg-zinc-50/70 dark:bg-[#101016] flex items-center justify-between">
+                        <span className="text-zinc-400">Media in chat</span>
+                        <span className="font-mono font-semibold text-zinc-900 dark:text-white tabular-nums">
+                          {peerSharedMedia.length}
+                        </span>
                       </div>
-                    );
-                  })}
+                      <div className="p-2.5 rounded-lg border border-zinc-200/80 dark:border-white/10 bg-zinc-50/70 dark:bg-[#101016] flex items-center justify-between">
+                        <span className="text-zinc-400">Shared items</span>
+                        <span className="font-mono font-semibold text-zinc-900 dark:text-white tabular-nums">
+                          {peerSharedContent.cols.length + peerSharedContent.nodes.length}
+                        </span>
+                      </div>
+                      {peerDetails?.location && (
+                        <div className="p-2.5 rounded-lg border border-zinc-200/80 dark:border-white/10 bg-zinc-50/70 dark:bg-[#101016]">
+                          <div className="text-[10px] text-zinc-400">Location</div>
+                          <div className="font-medium text-zinc-900 dark:text-white">
+                            {peerDetails.location}
+                          </div>
+                        </div>
+                      )}
+                      {peerDetails?.website && isSafeHttpUrl(peerDetails.website) && (
+                        <a
+                          href={peerDetails.website}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-2.5 rounded-lg border border-zinc-200/80 dark:border-white/10 bg-zinc-50/70 dark:bg-[#101016] flex items-center justify-between text-[#E11D58] dark:text-[#FF4081] hover:underline"
+                        >
+                          <span className="truncate">{peerDetails.website.replace(/^https?:\/\//, '')}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
+                      )}
+                    </div>
+                  )}
 
-                  {libraryResults.nodes.map((n) => {
-                    const refData: DraftAttachment = {
-                      kind: 'node',
-                      id: n.id,
-                      title: n.title,
-                      subtitle: n.source || 'Site',
-                      url: n.url,
-                    };
-                    return (
-                      <div
-                        key={n.id}
-                        className="p-2 rounded-lg border border-zinc-200 dark:border-white/10 bg-white dark:bg-[#101016] flex items-center justify-between gap-2"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onOpenNode(n.id)}
-                          className="min-w-0 flex-1 text-left flex items-center gap-2 cursor-pointer"
-                        >
-                          <Globe className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-zinc-900 dark:text-white truncate">
-                              {n.title}
-                            </div>
-                            <div className="text-[10px] text-zinc-400 truncate">
-                              {n.source || 'Saved site'}
-                            </div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          title="Send site to chat"
-                          onClick={() => void handleQuickSendRef(refData)}
-                          className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-[#FF2469] hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer shrink-0"
-                        >
-                          <Send className="w-3 h-3" />
-                        </button>
+                  {profileTab === 'media' && (
+                    peerSharedMedia.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-zinc-400">
+                        No images shared in this conversation yet.
                       </div>
-                    );
-                  })}
+                    ) : (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {peerSharedMedia.map((m) => (
+                          <div
+                            key={m.id}
+                            className="aspect-square rounded-lg overflow-hidden border border-zinc-200 dark:border-white/10 bg-zinc-100 dark:bg-[#14141C]"
+                          >
+                            <SmartImage
+                              src={m.attachmentUrl}
+                              alt={m.attachmentTitle || 'Shared image'}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  )}
+
+                  {profileTab === 'shared' && (
+                    peerSharedContent.cols.length === 0 && peerSharedContent.nodes.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-zinc-400">
+                        No shared folders or items yet.
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {peerSharedContent.cols.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => onOpenFolder(c.id)}
+                            className="w-full p-2 rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-[#101016] hover:border-[#FF2469]/50 flex items-center gap-2 text-left cursor-pointer"
+                          >
+                            <FolderOpen className="w-3.5 h-3.5 text-[#FF2469] shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-medium text-zinc-900 dark:text-white truncate">
+                                {c.title}
+                              </div>
+                              <div className="text-[10px] text-zinc-400 capitalize">
+                                {c.kind === 'page' ? 'Page' : 'Folder'}
+                              </div>
+                            </div>
+                            <ArrowUpRight className="w-3 h-3 text-zinc-400 shrink-0" />
+                          </button>
+                        ))}
+                        {peerSharedContent.nodes.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => onOpenNode(n.id)}
+                            className="w-full p-2 rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-[#101016] hover:border-[#FF2469]/50 flex items-center gap-2 text-left cursor-pointer"
+                          >
+                            <Globe className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-medium text-zinc-900 dark:text-white truncate">
+                                {n.title}
+                              </div>
+                              <div className="text-[10px] text-zinc-400 truncate">
+                                {n.source || 'Saved item'}
+                              </div>
+                            </div>
+                            <ArrowUpRight className="w-3 h-3 text-zinc-400 shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    )
+                  )}
                 </div>
               </div>
-            )}
-          </div>
+            </>
+          ) : (
+            <>
+              <div className="px-2.5 h-13 border-b border-zinc-200 dark:border-white/10 flex items-center gap-1 shrink-0">
+                {(
+                  [
+                    ['members', 'Members', Users],
+                    ['tree', 'Tree', FolderTree],
+                  ] as const
+                ).map(([id, label, Icon]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setDrawerTab(id)}
+                    className={`flex-1 h-7 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                      drawerTab === id
+                        ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3 h-3" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto saasto-scrollbar p-3 space-y-2">
+                {drawerTab === 'members' &&
+                  members.map((m) => (
+                    <div
+                      key={m.uid}
+                      className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/6"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openPersonDrawer({
+                            uid: m.uid,
+                            displayName: m.displayName,
+                            photoUrl: m.photoUrl,
+                            role: m.role,
+                          })
+                        }
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer group"
+                      >
+                        <CompactAvatar name={m.displayName} photoUrl={m.photoUrl} size="sm" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-zinc-900 dark:text-white group-hover:text-[#E11D58] truncate">
+                            {m.displayName}
+                          </div>
+                          <div className="text-[10px] text-zinc-400 capitalize">{m.role}</div>
+                        </div>
+                      </button>
+                      {m.uid !== currentUserId && (
+                        <button
+                          type="button"
+                          title={`Message ${m.displayName}`}
+                          aria-label={`Message ${m.displayName}`}
+                          onClick={() =>
+                            void onStartDirectChat({
+                              uid: m.uid,
+                              displayName: m.displayName,
+                              photoUrl: m.photoUrl,
+                            })
+                          }
+                          className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-[#FF2469] cursor-pointer shrink-0"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+
+                {drawerTab === 'tree' && (
+                  <div className="space-y-2.5">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={treeQuery}
+                        onChange={(e) => setTreeQuery(e.target.value)}
+                        placeholder="Search tree to send..."
+                        className="w-full h-8 pl-8 pr-7 rounded-lg border border-zinc-200 dark:border-white/10 bg-white dark:bg-[#111118] text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-[#FF2469]"
+                      />
+                      {treeQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setTreeQuery('')}
+                          aria-label="Clear tree search"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-0.5">
+                      {(() => {
+                        const renderTreeNode = (col: CollectionItem, depth: number) => {
+                          const subCols = (treeData.childCols.get(col.id) || []).filter((sub) =>
+                            treeQuery.trim() ? treeData.hasMatchInCol(sub.id) : true
+                          );
+                          const colNodes = (treeData.nodesByCol.get(col.id) || []).filter(
+                            treeData.matchesNode
+                          );
+                          const totalCount =
+                            (treeData.nodesByCol.get(col.id) || []).length +
+                            (treeData.childCols.get(col.id) || []).length;
+                          const hasKids = subCols.length > 0 || colNodes.length > 0;
+                          const isCollapsed = !treeQuery.trim() && Boolean(collapsedTreeFolders[col.id]);
+                          const colRef: DraftAttachment = {
+                            kind: 'collection',
+                            id: col.id,
+                            title: col.title,
+                            subtitle: `${col.kind === 'page' ? 'Page' : 'Folder'} · ${totalCount} items`,
+                          };
+
+                          return (
+                            <div key={col.id} className="space-y-0.5">
+                              <div
+                                style={{ paddingLeft: `${depth * 12}px` }}
+                                className="flex items-center gap-1 pr-1 py-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/6 group"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    hasKids &&
+                                    setCollapsedTreeFolders((prev) => ({
+                                      ...prev,
+                                      [col.id]: !isCollapsed,
+                                    }))
+                                  }
+                                  aria-label={isCollapsed ? `Expand ${col.title}` : `Collapse ${col.title}`}
+                                  className={`w-4 h-4 flex items-center justify-center shrink-0 text-zinc-400 ${
+                                    hasKids ? 'cursor-pointer hover:text-zinc-900 dark:hover:text-white' : 'opacity-0 pointer-events-none'
+                                  }`}
+                                >
+                                  {isCollapsed ? (
+                                    <ChevronRight className="w-3 h-3" />
+                                  ) : (
+                                    <ChevronDown className="w-3 h-3" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenFolder(col.id)}
+                                  className="min-w-0 flex-1 flex items-center gap-1.5 text-left cursor-pointer"
+                                >
+                                  {col.kind === 'page' ? (
+                                    <FileText className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                                  ) : isCollapsed ? (
+                                    <Folder className="w-3.5 h-3.5 text-[#FF2469] shrink-0" />
+                                  ) : (
+                                    <FolderOpen className="w-3.5 h-3.5 text-[#FF2469] shrink-0" />
+                                  )}
+                                  <span className="text-xs font-medium text-zinc-900 dark:text-white truncate">
+                                    {col.title}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title={`Send ${col.title}`}
+                                  aria-label={`Send ${col.title} to chat`}
+                                  onClick={() => void handleQuickSendRef(colRef)}
+                                  className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-[#FF2469] hover:bg-white dark:hover:bg-white/10 cursor-pointer shrink-0"
+                                >
+                                  <Send className="w-3 h-3" />
+                                </button>
+                              </div>
+
+                              {!isCollapsed && hasKids && (
+                                <div className="space-y-0.5">
+                                  {subCols.map((sub) => renderTreeNode(sub, depth + 1))}
+                                  {colNodes.map((n) => {
+                                    const nRef: DraftAttachment = {
+                                      kind: 'node',
+                                      id: n.id,
+                                      title: n.title,
+                                      subtitle: n.source || 'Site',
+                                      url: n.url,
+                                    };
+                                    return (
+                                      <div
+                                        key={n.id}
+                                        style={{ paddingLeft: `${(depth + 1) * 12 + 16}px` }}
+                                        className="flex items-center gap-1 pr-1 py-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/6 group"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => onOpenNode(n.id)}
+                                          className="min-w-0 flex-1 flex items-center gap-1.5 text-left cursor-pointer"
+                                        >
+                                          <Globe className="w-3 h-3 text-zinc-400 shrink-0" />
+                                          <span className="text-xs text-zinc-700 dark:text-zinc-300 truncate">
+                                            {n.title}
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          title={`Send ${n.title}`}
+                                          aria-label={`Send ${n.title} to chat`}
+                                          onClick={() => void handleQuickSendRef(nRef)}
+                                          className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-[#FF2469] hover:bg-white dark:hover:bg-white/10 cursor-pointer shrink-0"
+                                        >
+                                          <Send className="w-3 h-3" />
+                                        </button>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        };
+
+                        return treeData.rootCols.map((col) => renderTreeNode(col, 0));
+                      })()}
+
+                      {treeData.unfiledNodes.length > 0 && (
+                        <div className="pt-2 mt-2 border-t border-zinc-200 dark:border-white/10 space-y-0.5">
+                          <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wider text-zinc-400">
+                            Unsorted
+                          </div>
+                          {treeData.unfiledNodes.map((n) => {
+                            const nRef: DraftAttachment = {
+                              kind: 'node',
+                              id: n.id,
+                              title: n.title,
+                              subtitle: n.source || 'Site',
+                              url: n.url,
+                            };
+                            return (
+                              <div
+                                key={n.id}
+                                className="flex items-center gap-1 pl-2 pr-1 py-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-white/6"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenNode(n.id)}
+                                  className="min-w-0 flex-1 flex items-center gap-1.5 text-left cursor-pointer"
+                                >
+                                  <Globe className="w-3 h-3 text-zinc-400 shrink-0" />
+                                  <span className="text-xs text-zinc-700 dark:text-zinc-300 truncate">
+                                    {n.title}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title={`Send ${n.title}`}
+                                  aria-label={`Send ${n.title} to chat`}
+                                  onClick={() => void handleQuickSendRef(nRef)}
+                                  className="w-6 h-6 rounded flex items-center justify-center text-zinc-400 hover:text-[#FF2469] hover:bg-white dark:hover:bg-white/10 cursor-pointer shrink-0"
+                                >
+                                  <Send className="w-3 h-3" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {treeData.rootCols.length === 0 && treeData.unfiledNodes.length === 0 && (
+                        <div className="py-6 text-center text-xs text-zinc-400">
+                          No matching items.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </aside>
       )}
 

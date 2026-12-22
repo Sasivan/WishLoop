@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { ArrowLeft, Check, Eye, EyeOff, Loader2, X } from 'lucide-react';
+import { WishLoopLogo } from './ui/WishLoopLogo';
 import {
   sendPasswordReset,
   signInWithEmail,
   signInWithGoogle,
   signUpWithEmail,
 } from '../firebase';
+import { getSafeAuthUserMessage } from '../utils/safeErrors.ts';
 import {
   checkUsernameAvailability,
   claimUsername,
@@ -116,31 +118,7 @@ export function AuthModal({
 
   if (!open) return null;
 
-  const formatAuthError = (err: unknown): string => {
-    const raw = err instanceof Error ? err.message : String(err);
-    if (raw.includes('auth/email-already-in-use')) {
-      return 'An account with this email already exists.';
-    }
-    if (raw.includes('auth/invalid-credential') || raw.includes('auth/wrong-password')) {
-      return 'Incorrect email or password.';
-    }
-    if (raw.includes('auth/user-not-found')) {
-      return 'No account found with that email.';
-    }
-    if (raw.includes('auth/weak-password')) {
-      return 'Password must be at least 6 characters.';
-    }
-    if (raw.includes('auth/invalid-email')) {
-      return 'Enter a valid email address.';
-    }
-    if (raw.includes('auth/operation-not-allowed')) {
-      return 'Enable Email/Password sign-in in Firebase Console, or use Google.';
-    }
-    if (raw.includes('auth/popup-closed-by-user')) {
-      return 'Sign-in popup was closed.';
-    }
-    return raw;
-  };
+  const formatAuthError = (err: unknown): string => getSafeAuthUserMessage(err);
 
   const handleGoogle = async () => {
     setError('');
@@ -292,12 +270,73 @@ export function AuthModal({
         ref={dialogRef}
         className="w-full max-w-2xl bg-white dark:bg-[#0B0B0E] border border-zinc-200 dark:border-white/12 rounded-2xl shadow-2xl overflow-hidden flex flex-col sm:flex-row min-h-[480px]"
       >
-        {/* Left Column: Pure Empty Pink Panel */}
+        {/* Left Column: Brand Showcase with Logo in Dark/White mode */}
         <div
           style={{ ['--auth-left-w' as string]: `${leftPct}%` }}
-          className="bg-[#FF2469] min-h-[72px] w-full sm:w-[var(--auth-left-w)] sm:min-h-full sm:shrink-0"
-          aria-hidden="true"
-        />
+          className="relative w-full sm:w-[var(--auth-left-w)] sm:shrink-0 overflow-hidden bg-gradient-to-b from-[#FFF5F8] via-white to-zinc-50 dark:from-[#13070E] dark:via-[#09080C] dark:to-[#040406] border-b sm:border-b-0 sm:border-r border-zinc-200/80 dark:border-white/10 flex flex-col justify-between p-5 sm:p-7 select-none"
+        >
+          {/* Subtle Ambient Radial Glow */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-16 -left-16 w-64 h-64 rounded-full bg-[#FF2469]/15 dark:bg-[#FF2469]/25 blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-16 -right-16 w-64 h-64 rounded-full bg-[#FF4081]/10 dark:bg-[#FF4081]/15 blur-3xl"
+          />
+
+          {/* Top Brand Tag */}
+          <div className="relative z-10 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <WishLoopLogo size="sm" alt="WishLoop" />
+              <span className="font-display font-bold tracking-tight text-sm text-zinc-900 dark:text-white uppercase">
+                WISHLOOP
+              </span>
+            </div>
+            <span className="text-[10px] uppercase font-mono tracking-wider text-[#FF2469] font-semibold bg-rose-50/80 dark:bg-[#FF2469]/15 px-2 py-0.5 rounded-full border border-rose-200/60 dark:border-[#FF2469]/30">
+              Workspace
+            </span>
+          </div>
+
+          {/* Centerpiece: Infinite Sparkle Logo with Ambient Glow */}
+          <div className="relative z-10 my-4 sm:my-auto flex flex-col items-center text-center">
+            <div className="relative w-56 h-28 sm:w-64 sm:h-32 flex items-center justify-center">
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 rounded-full bg-[#FF2469]/20 dark:bg-[#FF2469]/30 blur-2xl pointer-events-none"
+              />
+              <WishLoopLogo
+                size="xl"
+                className="relative z-10 transition-transform duration-300 hover:scale-105"
+                alt="WishLoop Logo"
+              />
+            </div>
+            <div className="mt-2 space-y-1 max-w-[240px]">
+              <span className="font-display font-bold text-base tracking-wider text-zinc-900 dark:text-white uppercase block">
+                WISHLOOP
+              </span>
+              <p className="text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed font-medium">
+                Paste links, branch choices into isolated threads, and decide cleanly.
+              </p>
+            </div>
+          </div>
+
+          {/* Bottom Trust/Feature Highlights */}
+          <div className="relative z-10 hidden sm:flex flex-col gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 pt-3 border-t border-zinc-200/70 dark:border-white/10">
+            <div className="flex items-center gap-2">
+              <span className="text-[#FF2469] font-bold text-xs">✦</span>
+              <span>Universal link &amp; price extraction</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[#FF2469] font-bold text-xs">✦</span>
+              <span>Parallel alternatives &amp; variants</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[#FF2469] font-bold text-xs">✦</span>
+              <span>Permanent decision history</span>
+            </div>
+          </div>
+        </div>
 
         {/* Hover-highlighted Splitter */}
         <div
@@ -315,42 +354,21 @@ export function AuthModal({
         {/* Right Column: Auth Form */}
         <div className="flex-1 min-w-0 p-6 sm:p-7 flex flex-col justify-between gap-4">
           <div className="space-y-4">
-            {/* Top Mode Switcher + Close */}
+            {/* Top Bar with Mode Context + Close button (NO top switcher) */}
             <div className="flex items-center justify-between gap-2">
               {mode === 'forgot' ? (
                 <button
                   type="button"
                   onClick={() => switchMode('signin')}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Reset password</span>
+                  <span>Back to sign in</span>
                 </button>
               ) : (
-                <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-white/8 border border-zinc-200/70 dark:border-white/8">
-                  <button
-                    type="button"
-                    onClick={() => switchMode('signin')}
-                    className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                      mode === 'signin'
-                        ? 'bg-white dark:bg-white/15 text-zinc-900 dark:text-white shadow-2xs'
-                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                    }`}
-                  >
-                    Sign in
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => switchMode('signup')}
-                    className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                      mode === 'signup'
-                        ? 'bg-white dark:bg-white/15 text-zinc-900 dark:text-white shadow-2xs'
-                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                    }`}
-                  >
-                    Sign up
-                  </button>
-                </div>
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                  {mode === 'signup' ? 'Get started' : 'Sign in'}
+                </span>
               )}
 
               <button
@@ -358,21 +376,28 @@ export function AuthModal({
                 onClick={onClose}
                 disabled={busy}
                 aria-label="Close authentication modal"
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Compact Heading */}
-            <div>
-              <h2 className="text-lg font-semibold text-zinc-900 dark:text-white tracking-tight">
+            {/* Heading */}
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-zinc-900 dark:text-white tracking-tight">
                 {mode === 'signup'
                   ? 'Create your account'
                   : mode === 'forgot'
-                  ? 'Recover access'
+                  ? 'Reset your password'
                   : 'Welcome back'}
               </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                {mode === 'signup'
+                  ? 'Join WishLoop to organize links and make decisions together.'
+                  : mode === 'forgot'
+                  ? 'Enter your email to receive recovery instructions.'
+                  : 'Sign in to access your Spaces, folders, and Loops.'}
+              </p>
             </div>
 
             {mode !== 'forgot' && (
@@ -615,7 +640,7 @@ export function AuthModal({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full h-10 px-4 rounded-lg bg-[#FF2469] hover:bg-[#E11D58] text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                className="w-full h-10 px-4 rounded-lg bg-[#FF2469] hover:bg-[#E11D58] text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shadow-sm shadow-[#FF2469]/20"
               >
                 {busy
                   ? 'Please wait...'
@@ -625,6 +650,46 @@ export function AuthModal({
                   ? 'Send reset link'
                   : 'Sign in'}
               </button>
+
+              {/* Bottom Alternative Switcher (Sign in / Sign up on-click alternative) */}
+              <div className="pt-2 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                {mode === 'signup' && (
+                  <p>
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => switchMode('signin')}
+                      className="font-semibold text-[#FF2469] hover:text-[#E11D58] dark:hover:text-[#FF4081] underline-offset-2 hover:underline transition-colors cursor-pointer"
+                    >
+                      Sign in
+                    </button>
+                  </p>
+                )}
+                {mode === 'signin' && (
+                  <p>
+                    Don&apos;t have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => switchMode('signup')}
+                      className="font-semibold text-[#FF2469] hover:text-[#E11D58] dark:hover:text-[#FF4081] underline-offset-2 hover:underline transition-colors cursor-pointer"
+                    >
+                      Sign up
+                    </button>
+                  </p>
+                )}
+                {mode === 'forgot' && (
+                  <p>
+                    Remember your password?{' '}
+                    <button
+                      type="button"
+                      onClick={() => switchMode('signin')}
+                      className="font-semibold text-[#FF2469] hover:text-[#E11D58] dark:hover:text-[#FF4081] underline-offset-2 hover:underline transition-colors cursor-pointer"
+                    >
+                      Sign in
+                    </button>
+                  </p>
+                )}
+              </div>
             </form>
           </div>
         </div>

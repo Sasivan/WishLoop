@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -17,9 +19,7 @@ import {
   ArrowUp,
   ArrowUpToLine,
   Check,
-  ChevronDown,
   Copy,
-  Eye,
   FileCode2,
   GripHorizontal,
   Layers,
@@ -47,17 +47,19 @@ import type {
   SpaceMember,
 } from '../types/wishloop';
 import { isSafeHttpUrl } from '../utils/urlSafety';
-import { WIDGET_CATALOG } from './insights/InsightsWidgetCatalog';
+import { WIDGET_CATALOG } from './insights/widgetCatalogMeta';
 import type { ProfileTarget } from './UserProfilePanel';
 import {
   BLOCK_TYPE_ICONS,
   IconButton,
   PageHeaderBar,
   SearchInput,
-  SegmentedControl,
 } from './ui/WorkspacePrimitives';
-import { BlockStudioModal } from './home/BlockStudioModal';
 import { HomeBlockRenderer, getBlockOuterVisualStyle } from './home/HomeBlockRenderer';
+
+const BlockStudioModal = lazy(() =>
+  import('./home/BlockStudioModal').then((m) => ({ default: m.BlockStudioModal }))
+);
 import {
   ACCEPTED_IMPORT_ATTR,
   BLOCK_TYPE_META,
@@ -1566,10 +1568,10 @@ export function HomeCanvasView({
         right={
           canEdit ? (
             <>
-              <SegmentedControl
-                value={editMode ? 'edit' : 'view'}
-                onChange={(val) => {
-                  const nextEdit = val === 'edit';
+              <button
+                type="button"
+                onClick={() => {
+                  const nextEdit = !editMode;
                   setEditMode(nextEdit);
                   if (!nextEdit) {
                     setSelectedId(null);
@@ -1577,12 +1579,17 @@ export function HomeCanvasView({
                     setEmojiMenuBlockId(null);
                   }
                 }}
-                options={[
-                  { id: 'edit', title: 'Edit canvas', icon: Pencil },
-                  { id: 'view', title: 'View canvas', icon: Eye },
-                ]}
-                ariaLabel="Canvas mode"
-              />
+                title={editMode ? 'Done editing canvas' : 'Edit canvas'}
+                aria-label={editMode ? 'Done editing canvas' : 'Edit canvas'}
+                aria-pressed={editMode}
+                className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  editMode
+                    ? 'border-[#FF2469] bg-[#FF2469] text-white'
+                    : 'border-zinc-200 dark:border-white/12 bg-white dark:bg-[#080808] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/5'
+                }`}
+              >
+                {editMode ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
+              </button>
 
               {editMode && (
                 <>
@@ -1614,10 +1621,9 @@ export function HomeCanvasView({
                       title="Add card"
                       aria-expanded={addPopupOpen}
                       aria-haspopup="menu"
-                      className="h-8 px-2 rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap transition-colors"
+                      className="w-8 h-8 rounded-lg bg-[#FF2469] text-white hover:bg-[#E11D58] inline-flex items-center justify-center cursor-pointer transition-colors"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      <ChevronDown className="w-3 h-3 opacity-85" />
+                      <Plus className="w-4 h-4" />
                     </button>
 
                     {addPopupOpen && (
@@ -1985,37 +1991,41 @@ export function HomeCanvasView({
       </div>
 
       {/* Big Two-Panel Block Studio Modal (Left Config + Right Live Preview) */}
-      <BlockStudioModal
-        open={studioState.open}
-        mode={studioState.mode}
-        initialType={studioState.initialType}
-        initialBlock={studioState.initialBlock}
-        layerIndex={
-          studioState.mode === 'edit' && studioState.initialBlock
-            ? Math.max(
-                1,
-                sortedByLayer.findIndex((b) => b.id === studioState.initialBlock?.id) + 1
-              )
-            : undefined
-        }
-        totalLayers={blocks.length}
-        onMoveLayer={moveLayer}
-        space={space}
-        collections={collections}
-        nodes={nodes}
-        members={members}
-        decisions={decisions}
-        globalMessages={globalMessages}
-        messagesByNode={messagesByNode}
-        channels={channels}
-        channelMessagesByKey={channelMessagesByKey}
-        currentUserId={currentUserId}
-        theme={canvasBg === 'dark' ? 'dark' : theme}
-        isDemo={isDemo}
-        onOpenProfile={onOpenProfile}
-        onClose={() => setStudioState((prev) => ({ ...prev, open: false }))}
-        onApply={handleStudioApply}
-      />
+      {studioState.open && (
+        <Suspense fallback={null}>
+          <BlockStudioModal
+            open={studioState.open}
+            mode={studioState.mode}
+            initialType={studioState.initialType}
+            initialBlock={studioState.initialBlock}
+            layerIndex={
+              studioState.mode === 'edit' && studioState.initialBlock
+                ? Math.max(
+                    1,
+                    sortedByLayer.findIndex((b) => b.id === studioState.initialBlock?.id) + 1
+                  )
+                : undefined
+            }
+            totalLayers={blocks.length}
+            onMoveLayer={moveLayer}
+            space={space}
+            collections={collections}
+            nodes={nodes}
+            members={members}
+            decisions={decisions}
+            globalMessages={globalMessages}
+            messagesByNode={messagesByNode}
+            channels={channels}
+            channelMessagesByKey={channelMessagesByKey}
+            currentUserId={currentUserId}
+            theme={canvasBg === 'dark' ? 'dark' : theme}
+            isDemo={isDemo}
+            onOpenProfile={onOpenProfile}
+            onClose={() => setStudioState((prev) => ({ ...prev, open: false }))}
+            onApply={handleStudioApply}
+          />
+        </Suspense>
+      )}
 
       {/* Quick Space Item / Folder Picker Modal (for inline "Change" on embedded item blocks) */}
       {pickerBlockId && (

@@ -16,7 +16,11 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType, type User } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType, type User } from '../firebase';
+import { createSafeLogger, safeSerializeError } from '../utils/safeLogger.ts';
+import { classifyFirestoreError, SafeAppError, toUserFacingError } from '../utils/safeErrors.ts';
+
+const serviceLogger = createSafeLogger('wishloop-service');
 import {
   FIELD_LIMITS,
   ID_PATTERN,
@@ -80,21 +84,49 @@ function sanitizeSpecs(specs: Record<string, string> | undefined): Record<string
   return Object.fromEntries(entries);
 }
 
+async function parseApiJsonSafely<T>(res: Response): Promise<(T & { error?: string; code?: string; requestId?: string }) | null> {
+  try {
+    return (await res.json()) as T & { error?: string; code?: string; requestId?: string };
+  } catch {
+    return null;
+  }
+}
+
 export async function extractUrlMetadata(
   rawUrl: string,
   titleHint?: string
 ): Promise<ExtractedLinkMetadata> {
-  const res = await fetch('/api/extract-metadata', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      url: rawUrl.trim(),
-      titleHint: titleHint ? titleHint.trim().slice(0, 160) : undefined,
-    }),
-  });
-  const data = (await res.json()) as ExtractedLinkMetadata & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || 'Could not inspect this link.');
+  let res: Response;
+  try {
+    res = await fetch('/api/extract-metadata', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: rawUrl.trim(),
+        titleHint: titleHint ? titleHint.trim().slice(0, 160) : undefined,
+      }),
+    });
+  } catch (err) {
+    throw new SafeAppError({
+      category: 'network',
+      code: 'network_error',
+      userMessage: toUserFacingError(err, 'Could not reach the link preview service. Please check your connection.'),
+      retryable: true,
+    });
+  }
+  const data = await parseApiJsonSafely<ExtractedLinkMetadata>(res);
+  if (!res.ok || !data) {
+    const fallback =
+      res.status === 429
+        ? 'Too many link preview requests. Please wait a moment and try again.'
+        : 'Could not inspect this link.';
+    throw new SafeAppError({
+      category: 'api',
+      code: data?.code || `http_${res.status}`,
+      userMessage: data?.error ? toUserFacingError(new Error(data.error), fallback) : fallback,
+      correlationId: data?.requestId || res.headers.get('X-Request-Id') || undefined,
+      retryable: res.status === 429 || res.status >= 500,
+    });
   }
   return data;
 }
@@ -104,31 +136,88 @@ export async function uploadMediaFile(
 ): Promise<{ url: string; mimeType: string; mediaKind: SiteMediaKind; size: number }> {
   const MAX_BYTES = 10 * 1024 * 1024;
   if (file.size > MAX_BYTES) {
-    throw new Error('File is too large. Please upload a file under 10 MB.');
+    throw new SafeAppError({
+      category: 'upload',
+      code: 'invalid_file_size',
+      userMessage: 'File is too large. Please upload a file under 10 MB.',
+    });
+  }
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new SafeAppError({
+      category: 'auth',
+      code: 'auth_required',
+      userMessage: 'Please sign in to upload media files.',
+    });
+  }
+  let idToken: string;
+  try {
+    idToken = await currentUser.getIdToken();
+  } catch {
+    throw new SafeAppError({
+      category: 'auth',
+      code: 'token_error',
+      userMessage: 'Your sign-in session could not be verified. Please sign in again.',
+    });
   }
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Could not read the selected file.'));
+    reader.onerror = () =>
+      reject(
+        new SafeAppError({
+          category: 'upload',
+          code: 'file_read_error',
+          userMessage: 'Could not read the selected file.',
+        })
+      );
     reader.readAsDataURL(file);
   });
-  const res = await fetch('/api/upload-media', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      dataUrl,
-      filename: file.name,
-    }),
-  });
-  const data = (await res.json()) as {
+  let res: Response;
+  try {
+    res = await fetch('/api/upload-media', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        dataUrl,
+        filename: file.name,
+      }),
+    });
+  } catch (err) {
+    throw new SafeAppError({
+      category: 'network',
+      code: 'network_error',
+      userMessage: toUserFacingError(err, 'Network error while uploading media. Please try again.'),
+      retryable: true,
+    });
+  }
+  const data = await parseApiJsonSafely<{
     url?: string;
     mimeType?: string;
     mediaKind?: SiteMediaKind;
     size?: number;
-    error?: string;
-  };
-  if (!res.ok || !data.url) {
-    throw new Error(data.error || 'Could not upload media file.');
+  }>(res);
+  if (!res.ok || !data?.url) {
+    const fallback =
+      res.status === 401
+        ? 'Please sign in again to upload media files.'
+        : res.status === 429
+        ? 'Too many uploads. Please wait a moment before trying again.'
+        : res.status === 413
+        ? 'File is too large. Please upload a file under 10 MB.'
+        : res.status === 507
+        ? 'Upload storage quota reached. Please try again later.'
+        : 'Could not upload media file.';
+    throw new SafeAppError({
+      category: 'upload',
+      code: data?.code || `http_${res.status}`,
+      userMessage: data?.error ? toUserFacingError(new Error(data.error), fallback) : fallback,
+      correlationId: data?.requestId || res.headers.get('X-Request-Id') || undefined,
+      retryable: res.status === 429 || res.status >= 500,
+    });
   }
   const allowedKind: SiteMediaKind =
     data.mediaKind === 'video' || data.mediaKind === 'audio' || data.mediaKind === 'file'
@@ -358,7 +447,17 @@ export function subscribeNodeThread(
 
 export async function createSpace(
   user: User,
-  input: { name: string; description: string; visibility: SpaceVisibility }
+  input: {
+    name: string;
+    description: string;
+    visibility: SpaceVisibility;
+    starterFolders?: {
+      tempId: string;
+      title: string;
+      parentId: string;
+      kind: CollectionKind;
+    }[];
+  }
 ): Promise<string> {
   const spaceId = slugId('space');
   const ownerName = clamp(user.displayName || user.email?.split('@')[0] || 'Owner', FIELD_LIMITS.displayName);
@@ -397,10 +496,28 @@ export async function createSpace(
 
   try {
     await batch.commit();
-    return spaceId;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `spaces/${spaceId}`);
   }
+
+  if (input.starterFolders && input.starterFolders.length > 0) {
+    const idMap = new Map<string, string>();
+    for (const sf of input.starterFolders) {
+      if (!sf.title.trim()) continue;
+      const mappedParentId = sf.parentId ? idMap.get(sf.parentId) || '' : '';
+      const createdId = await createCollection(spaceId, user, {
+        title: sf.title.trim(),
+        occasion: '',
+        description: '',
+        visibility: input.visibility,
+        parentId: mappedParentId,
+        kind: sf.kind || 'folder',
+      });
+      idMap.set(sf.tempId, createdId);
+    }
+  }
+
+  return spaceId;
 }
 
 export async function updateSpaceDetails(
@@ -736,6 +853,87 @@ export async function moveNodeToCollection(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `spaces/${spaceId}/nodes/${nodeId}`);
   }
+}
+
+export async function deleteLoopNode(
+  spaceId: string,
+  nodeId: string
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'spaces', spaceId, 'nodes', nodeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `spaces/${spaceId}/nodes/${nodeId}`);
+  }
+}
+
+export async function moveCollectionToParent(
+  spaceId: string,
+  collectionId: string,
+  parentId: string,
+  allCollections: CollectionItem[]
+): Promise<void> {
+  if (parentId === collectionId) {
+    throw new Error('A folder cannot be moved into itself.');
+  }
+  if (parentId) {
+    let cur = allCollections.find((c) => c.id === parentId);
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      if (cur.id === collectionId) {
+        throw new Error('A folder cannot be moved inside its own subfolder.');
+      }
+      seen.add(cur.id);
+      cur = cur.parentId ? allCollections.find((c) => c.id === cur!.parentId) : undefined;
+    }
+  }
+  await updateCollectionDetails(spaceId, collectionId, { parentId });
+}
+
+export async function copyNodeToCollection(
+  spaceId: string,
+  user: User,
+  source: LoopNode,
+  destinationCollectionId: string
+): Promise<string> {
+  return createLoopNode(spaceId, user, {
+    collectionId: destinationCollectionId,
+    parentNode: null,
+    nodeType: 'loop',
+    title: clamp(`${source.title} (copy)`, FIELD_LIMITS.nodeTitle),
+    url: source.url,
+    source: source.source,
+    imageUrl: source.imageUrl,
+    price: source.price,
+    currency: source.currency,
+    notes: source.notes,
+    specs: source.specs,
+    reminderAt: source.reminderAt,
+    visibility: source.visibility,
+    sharedWithUids: source.sharedWithUids,
+  });
+}
+
+export async function copyCollectionToParent(
+  spaceId: string,
+  user: User,
+  source: CollectionItem,
+  destinationParentId: string,
+  allNodes: LoopNode[]
+): Promise<string> {
+  const newColId = await createCollection(spaceId, user, {
+    title: clamp(`${source.title} (copy)`, FIELD_LIMITS.collectionTitle),
+    occasion: source.occasion,
+    description: source.description,
+    visibility: source.visibility,
+    parentId: destinationParentId,
+    kind: source.kind,
+    sharedWithUids: source.sharedWithUids,
+  });
+  const directNodes = allNodes.filter((n) => n.collectionId === source.id);
+  for (const node of directNodes) {
+    await copyNodeToCollection(spaceId, user, node, newColId);
+  }
+  return newColId;
 }
 
 export async function updateNodeVisibility(
@@ -1940,11 +2138,15 @@ export async function fetchUserPublicShowcase(
       spaceMap.set(s.id, s);
     });
 
+    const memberSpaceIds = new Set<string>();
+
     // Include shared spaces only when viewer is an accepted friend AND already a member of that shared space
     if (viewerUid && (isAcceptedFriend || isSelf)) {
       const viewerMemSnap = await getDocs(query(collection(db, 'users', viewerUid, 'memberships'), limit(30)));
-      const sharedCandidateIds = viewerMemSnap.docs
-        .map((d) => d.data() as UserMembership)
+      const viewerMemberships = viewerMemSnap.docs.map((d) => d.data() as UserMembership);
+      viewerMemberships.forEach((m) => memberSpaceIds.add(m.spaceId));
+
+      const sharedCandidateIds = viewerMemberships
         .filter((m) => !spaceMap.has(m.spaceId) && (m.visibility === 'shared' || isSelf))
         .map((m) => m.spaceId)
         .slice(0, 8);
@@ -1969,10 +2171,14 @@ export async function fetchUserPublicShowcase(
     const nodes: LoopNode[] = [];
 
     for (const sp of spaces) {
-      const [colSnap, nodeSnap] = await Promise.all([
-        getDocs(query(collection(db, 'spaces', sp.id, 'collections'), limit(50))),
-        getDocs(query(collection(db, 'spaces', sp.id, 'nodes'), limit(100))),
-      ]);
+      const canQueryAll = isSelf || memberSpaceIds.has(sp.id);
+      const colQuery = canQueryAll
+        ? query(collection(db, 'spaces', sp.id, 'collections'), limit(50))
+        : query(collection(db, 'spaces', sp.id, 'collections'), where('visibility', '==', 'public'), limit(50));
+      const nodeQuery = canQueryAll
+        ? query(collection(db, 'spaces', sp.id, 'nodes'), limit(100))
+        : query(collection(db, 'spaces', sp.id, 'nodes'), where('visibility', '==', 'public'), limit(100));
+      const [colSnap, nodeSnap] = await Promise.all([getDocs(colQuery), getDocs(nodeQuery)]);
       const allCols = colSnap.docs.map((d) => d.data() as CollectionItem);
       const visibleCols = allCols.filter((c) => {
         const resolved = resolveCollectionVisibility(sp.visibility, allCols, c, sp.name);
@@ -2000,7 +2206,12 @@ export async function fetchUserPublicShowcase(
     }
 
     return { spaces, collections, nodes };
-  } catch {
+  } catch (err) {
+    serviceLogger.warn('Failed to fetch user public showcase', {
+      operation: 'firestore.fetchUserPublicShowcase',
+      errorCode: classifyFirestoreError(err),
+      error: safeSerializeError(err),
+    });
     return { spaces: [], collections: [], nodes: [] };
   }
 }

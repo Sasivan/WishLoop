@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GitBranch,
   Menu,
@@ -19,12 +19,16 @@ import {
   addFriendByRecord,
   applyVisibilityMutationPlan,
   cancelFriendRequest,
+  copyCollectionToParent,
+  copyNodeToCollection,
   createCollection,
   createLoopNode,
   createSpace,
+  deleteLoopNode,
   fetchMultiSpaceIndex,
   fetchSpaceCollections,
   getUserPublicProfile,
+  moveCollectionToParent,
   moveNodeToCollection,
   postBranchMessage,
   removeFriend,
@@ -102,32 +106,97 @@ import {
   resolveNodeVisibility,
   type VisibilityOptions,
 } from './utils/visibility';
-import { AuthModal, type AuthModalMode } from './components/AuthModal';
-import { CardGridView } from './components/CardGridView';
-import { ComparisonView } from './components/ComparisonView';
-import { DemoWorkspace } from './components/DemoWorkspace';
-import { FolderPageView } from './components/FolderPageView';
-import { HomeCanvasView } from './components/HomeCanvasView';
-import { InsightsView } from './components/InsightsView';
-import { LandingPage } from './components/LandingPage';
-import { MessagesPage } from './components/messages/MessagesPage';
-import { PersonalProfilePage } from './components/PersonalProfilePage';
-import { ProfileModal } from './components/ProfileModal';
-import { SearchHistoryView } from './components/SearchHistoryView';
-import { SearchQuickModal } from './components/SearchQuickModal';
-import { ShareLinkModal } from './components/ShareLinkModal';
-import { SharePageView } from './components/SharePageView';
-import { CreateCollectionModal, CreateSpaceModal, JoinInviteModal } from './components/SpaceModals';
-import { TreeOutlineView } from './components/TreeOutlineView';
-import { UnsortedView } from './components/UnsortedView';
+import type { AuthModalMode } from './components/AuthModal';
+import { getSafeAuthUserMessage, SafeAppError } from './utils/safeErrors.ts';
+import { createSafeLogger, safeSerializeError } from './utils/safeLogger.ts';
+import { useLazyMounted } from './utils/useLazyMounted';
+
+const appLogger = createSafeLogger('app');
 import {
   PrivateShareNotifyProvider,
   type PrivateShareEvent,
   type ShareablePerson,
 } from './components/VisibilityControl';
-import { ConversationWorkspacePane } from './components/ui/ConversationWorkspacePane';
 import { UserAvatar } from './components/ui/UserAvatar';
-import { WorkspaceSidebar } from './components/ui/WorkspaceSidebar';
+import { WishLoopLogo } from './components/ui/WishLoopLogo';
+
+const AuthModal = lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const CardGridView = lazy(() =>
+  import('./components/CardGridView').then((m) => ({ default: m.CardGridView }))
+);
+const ComparisonView = lazy(() =>
+  import('./components/ComparisonView').then((m) => ({ default: m.ComparisonView }))
+);
+const DemoWorkspace = lazy(() =>
+  import('./components/DemoWorkspace').then((m) => ({ default: m.DemoWorkspace }))
+);
+const FolderPageView = lazy(() =>
+  import('./components/FolderPageView').then((m) => ({ default: m.FolderPageView }))
+);
+const HomeCanvasView = lazy(() =>
+  import('./components/HomeCanvasView').then((m) => ({ default: m.HomeCanvasView }))
+);
+const InsightsView = lazy(() =>
+  import('./components/InsightsView').then((m) => ({ default: m.InsightsView }))
+);
+const LandingPage = lazy(() =>
+  import('./components/LandingPage').then((m) => ({ default: m.LandingPage }))
+);
+const MessagesPage = lazy(() =>
+  import('./components/messages/MessagesPage').then((m) => ({ default: m.MessagesPage }))
+);
+const PersonalProfilePage = lazy(() =>
+  import('./components/PersonalProfilePage').then((m) => ({ default: m.PersonalProfilePage }))
+);
+const ProfileModal = lazy(() =>
+  import('./components/ProfileModal').then((m) => ({ default: m.ProfileModal }))
+);
+const SearchHistoryView = lazy(() =>
+  import('./components/SearchHistoryView').then((m) => ({ default: m.SearchHistoryView }))
+);
+const SearchQuickModal = lazy(() =>
+  import('./components/SearchQuickModal').then((m) => ({ default: m.SearchQuickModal }))
+);
+const ShareLinkModal = lazy(() =>
+  import('./components/ShareLinkModal').then((m) => ({ default: m.ShareLinkModal }))
+);
+const SharePageView = lazy(() =>
+  import('./components/SharePageView').then((m) => ({ default: m.SharePageView }))
+);
+const CreateCollectionModal = lazy(() =>
+  import('./components/SpaceModals').then((m) => ({ default: m.CreateCollectionModal }))
+);
+const CreateSpaceModal = lazy(() =>
+  import('./components/SpaceModals').then((m) => ({ default: m.CreateSpaceModal }))
+);
+const JoinInviteModal = lazy(() =>
+  import('./components/SpaceModals').then((m) => ({ default: m.JoinInviteModal }))
+);
+const UnsortedView = lazy(() =>
+  import('./components/UnsortedView').then((m) => ({ default: m.UnsortedView }))
+);
+const ConversationWorkspacePane = lazy(() =>
+  import('./components/ui/ConversationWorkspacePane').then((m) => ({
+    default: m.ConversationWorkspacePane,
+  }))
+);
+const WorkspaceSidebar = lazy(() =>
+  import('./components/ui/WorkspaceSidebar').then((m) => ({ default: m.WorkspaceSidebar }))
+);
+
+const FULL_PAGE_FALLBACK = (
+  <div className="min-h-screen flex items-center justify-center bg-zinc-50 dark:bg-[#010101] text-zinc-500 dark:text-zinc-400 text-sm">
+    Loading WishLoop...
+  </div>
+);
+
+const VIEW_LOADING_FALLBACK = (
+  <div className="rounded-xl border border-zinc-200 dark:border-white/10 bg-white/80 dark:bg-[#080808]/80 p-8 flex items-center justify-center min-h-[320px] text-xs text-zinc-500 dark:text-zinc-400">
+    Loading view...
+  </div>
+);
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -187,6 +256,8 @@ export default function App() {
   const [searchPopupOpen, setSearchPopupOpen] = useState(false);
   const [searchInitialQuery, setSearchInitialQuery] = useState('');
   const [selectedNodeId, setSelectedNodeId] = useState<string>('');
+  const [conversationEntryMode, setConversationEntryMode] = useState<'tree' | 'thread'>('tree');
+  const [visitedConversationSpaces, setVisitedConversationSpaces] = useState<Record<string, boolean>>({});
   const [focusedShareNodeId, setFocusedShareNodeId] = useState<string | null>(null);
   const [friends, setFriends] = useState<FriendRecord[]>([]);
   const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
@@ -262,6 +333,14 @@ export default function App() {
   });
 
   const [seedingDefault, setSeedingDefault] = useState(false);
+
+  const authModalMounted = useLazyMounted(authModal.open);
+  const shareModalMounted = useLazyMounted(shareModalState.open);
+  const spaceModalMounted = useLazyMounted(spaceModalOpen);
+  const collectionModalMounted = useLazyMounted(collectionModalOpen);
+  const joinModalMounted = useLazyMounted(joinModalOpen);
+  const searchPopupMounted = useLazyMounted(searchPopupOpen);
+  const profileModalMounted = useLazyMounted(Boolean(profileModalTarget));
 
   // Theme Toggle
   const toggleTheme = useCallback(() => {
@@ -388,7 +467,13 @@ export default function App() {
         myIndex.visibility !== activeSpace.visibility ||
         myIndex.role !== myMember.role)
     ) {
-      void syncMembershipMetadata(user.uid, activeSpace, myMember.role);
+      void syncMembershipMetadata(user.uid, activeSpace, myMember.role).catch((err) => {
+        appLogger.warn('Failed to sync membership metadata', {
+          operation: 'firestore.syncMembershipMetadata',
+          errorCode: err instanceof SafeAppError ? err.code : 'sync_failed',
+          error: safeSerializeError(err),
+        });
+      });
     }
   }, [user, activeSpace, members, memberships]);
 
@@ -416,6 +501,12 @@ export default function App() {
       setRawGlobalNodes(res.nodes);
       setGlobalMessages(res.messages);
       setGlobalDecisions(res.decisions);
+    } catch (err) {
+      appLogger.warn('Failed to refresh multi-space search index', {
+        operation: 'firestore.fetchMultiSpaceIndex',
+        errorCode: err instanceof SafeAppError ? err.code : 'index_fetch_failed',
+        error: safeSerializeError(err),
+      });
     } finally {
       setIndexLoading(false);
     }
@@ -603,7 +694,13 @@ export default function App() {
       setSpaceChannels(list);
       if (list.length === 0 && canEdit && !ensuredGeneralRef.current.has(activeSpaceId)) {
         ensuredGeneralRef.current.add(activeSpaceId);
-        void ensureDefaultChannel(activeSpaceId, user);
+        void ensureDefaultChannel(activeSpaceId, user).catch((err) => {
+          appLogger.warn('Failed to initialize default #general channel', {
+            operation: 'chat.ensureDefaultChannel',
+            errorCode: err instanceof SafeAppError ? err.code : 'channel_init_failed',
+            error: safeSerializeError(err),
+          });
+        });
       }
       if (list.length > 0) {
         setActiveChatTarget((prev) => {
@@ -642,7 +739,7 @@ export default function App() {
       await signInWithGoogle();
       setDemoMode(false);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled or failed.');
+      setAuthError(getSafeAuthUserMessage(err));
     } finally {
       setAuthBusy(false);
     }
@@ -653,6 +750,10 @@ export default function App() {
     setSelectedCollectionId('all');
     setFilterState(EMPTY_FILTER_STATE);
     setSelectedNodeId(nodeId);
+    setConversationEntryMode('thread');
+    if (spaceId) {
+      setVisitedConversationSpaces((prev) => ({ ...prev, [spaceId]: true }));
+    }
     setFocusedShareNodeId(null);
     setSection('workspace');
     setWorkspaceView('conversation');
@@ -706,8 +807,16 @@ export default function App() {
   const handleExpandSpace = useCallback(
     async (spaceId: string) => {
       if (!spaceId || cachedCollectionsBySpace[spaceId]) return;
-      const cols = await fetchSpaceCollections(spaceId);
-      setCachedCollectionsBySpace((prev) => ({ ...prev, [spaceId]: cols }));
+      try {
+        const cols = await fetchSpaceCollections(spaceId);
+        setCachedCollectionsBySpace((prev) => ({ ...prev, [spaceId]: cols }));
+      } catch (err) {
+        appLogger.warn('Failed to load collections for expanded space', {
+          operation: 'firestore.fetchSpaceCollections',
+          errorCode: err instanceof SafeAppError ? err.code : 'collections_fetch_failed',
+          error: safeSerializeError(err),
+        });
+      }
     },
     [cachedCollectionsBySpace]
   );
@@ -782,8 +891,11 @@ export default function App() {
             attachmentRefKind: event.targetKind === 'site' ? 'node' : 'collection',
           });
           sentCount += 1;
-        } catch {
-          // Access list is already updated even if a DM fails to send.
+        } catch (err) {
+          appLogger.debug('Skipped private share DM notification', {
+            operation: 'chat.privateShareNotify',
+            errorCode: err instanceof SafeAppError ? err.code : 'dm_notify_failed',
+          });
         }
       }
       if (sentCount > 0) {
@@ -831,6 +943,64 @@ export default function App() {
       setCollectionModalOpen(true);
     },
     []
+  );
+
+  const handleCreateCollection = useCallback(
+    async (payload: {
+      title: string;
+      occasion: string;
+      description: string;
+      visibility: SpaceVisibility;
+      parentId?: string;
+      kind?: CollectionKind;
+      sharedWithUids?: string[];
+      widenParents?: boolean;
+    }) => {
+      if (!activeSpaceId || !activeSpace || !user) return;
+      const colId = await createCollection(activeSpaceId, user, {
+        ...payload,
+        sharedWithUids: payload.visibility === 'shared' ? payload.sharedWithUids : [],
+      });
+      if (payload.widenParents && payload.visibility !== 'private') {
+        const synthetic: CollectionItem = {
+          id: colId,
+          spaceId: activeSpaceId,
+          title: payload.title,
+          occasion: payload.occasion,
+          description: payload.description,
+          visibility: payload.visibility,
+          parentId: payload.parentId || '',
+          kind: payload.kind || 'folder',
+          sharedWithUids: payload.visibility === 'shared' ? payload.sharedWithUids || [] : [],
+          createdBy: user.uid,
+          createdAt: null,
+          updatedAt: null,
+        };
+        const plan = buildVisibilityMutationPlan({
+          spaceId: activeSpaceId,
+          spaceVisibility: activeSpace.visibility,
+          collections: [...rawCollections, synthetic],
+          nodes: rawNodes,
+          targetKind: 'collection',
+          targetId: colId,
+          nextVisibility: payload.visibility,
+          nextSharedWithUids: payload.visibility === 'shared' ? payload.sharedWithUids : [],
+          options: { widenParents: true },
+          canWidenSpace: isOwner,
+        });
+        if (plan.blockedBySpace) {
+          showVisibilityNotice(
+            'Folder created, but only the Space owner can widen the top-level Space to public.'
+          );
+        } else {
+          await applyVisibilityMutationPlan(activeSpaceId, activeSpace.ownerId, plan);
+        }
+      }
+      setSelectedCollectionId(colId);
+      setSection('workspace');
+      setWorkspaceView('folder');
+    },
+    [activeSpaceId, activeSpace, user, rawCollections, rawNodes, isOwner, showVisibilityNotice]
   );
 
   const handleShareActiveSpaceToFriend = useCallback(
@@ -893,25 +1063,31 @@ export default function App() {
   if (demoMode) {
     return (
       <>
-        <DemoWorkspace
-          theme={theme}
-          isSignedIn={Boolean(user)}
-          authBusy={authBusy}
-          onToggleTheme={toggleTheme}
-          onExitDemo={() => {
-            setDemoMode(false);
-            if (typeof window !== 'undefined' && (window.location.search.includes('demo=1') || window.location.hash === '#demo')) {
-              window.history.replaceState({}, '', '/');
-            }
-          }}
-          onSignIn={!user ? () => setAuthModal({ open: true, mode: 'signin' }) : undefined}
-        />
-        <AuthModal
-          open={authModal.open}
-          initialMode={authModal.mode}
-          onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
-          onSuccess={() => setDemoMode(false)}
-        />
+        <Suspense fallback={FULL_PAGE_FALLBACK}>
+          <DemoWorkspace
+            theme={theme}
+            isSignedIn={Boolean(user)}
+            authBusy={authBusy}
+            onToggleTheme={toggleTheme}
+            onExitDemo={() => {
+              setDemoMode(false);
+              if (typeof window !== 'undefined' && (window.location.search.includes('demo=1') || window.location.hash === '#demo')) {
+                window.history.replaceState({}, '', '/');
+              }
+            }}
+            onSignIn={!user ? () => setAuthModal({ open: true, mode: 'signin' }) : undefined}
+          />
+        </Suspense>
+        {authModalMounted && (
+          <Suspense fallback={null}>
+            <AuthModal
+              open={authModal.open}
+              initialMode={authModal.mode}
+              onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
+              onSuccess={() => setDemoMode(false)}
+            />
+          </Suspense>
+        )}
       </>
     );
   }
@@ -920,20 +1096,26 @@ export default function App() {
   if (!user) {
     return (
       <>
-        <LandingPage
-          theme={theme}
-          authBusy={authBusy}
-          authError={authError}
-          onSignIn={handleSignIn}
-          onOpenAuth={(mode) => setAuthModal({ open: true, mode })}
-          onLaunchDemo={() => setDemoMode(true)}
-          onToggleTheme={toggleTheme}
-        />
-        <AuthModal
-          open={authModal.open}
-          initialMode={authModal.mode}
-          onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
-        />
+        <Suspense fallback={FULL_PAGE_FALLBACK}>
+          <LandingPage
+            theme={theme}
+            authBusy={authBusy}
+            authError={authError}
+            onSignIn={handleSignIn}
+            onOpenAuth={(mode) => setAuthModal({ open: true, mode })}
+            onLaunchDemo={() => setDemoMode(true)}
+            onToggleTheme={toggleTheme}
+          />
+        </Suspense>
+        {authModalMounted && (
+          <Suspense fallback={null}>
+            <AuthModal
+              open={authModal.open}
+              initialMode={authModal.mode}
+              onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
+            />
+          </Suspense>
+        )}
       </>
     );
   }
@@ -946,62 +1128,77 @@ export default function App() {
         className="pointer-events-none fixed inset-0 saasto-grain opacity-[0.02] dark:opacity-[0.035]"
       />
 
-      <WorkspaceSidebar
-        collapsed={sidebarCollapsed}
-        onCollapse={() => setSidebarCollapsed(true)}
-        width={sidebarWidth}
-        onResizeWidth={setSidebarWidth}
-        mobileOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
-        section={section}
-        workspaceView={workspaceView}
-        onSelectSection={(next) => {
-          if (next !== 'share') setFocusedShareNodeId(null);
-          setSection(next);
-          if (next === 'search') {
+      <Suspense
+        fallback={
+          <aside
+            aria-hidden="true"
+            className={`hidden lg:block shrink-0 border-r border-zinc-200 dark:border-white/10 bg-white dark:bg-[#040404] ${
+              sidebarCollapsed ? 'w-16' : ''
+            }`}
+            style={!sidebarCollapsed ? { width: sidebarWidth } : undefined}
+          />
+        }
+      >
+        <WorkspaceSidebar
+          collapsed={sidebarCollapsed}
+          onCollapse={() => setSidebarCollapsed((prev) => !prev)}
+          width={sidebarWidth}
+          onResizeWidth={setSidebarWidth}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          section={section}
+          workspaceView={workspaceView}
+          onSelectSection={(next) => {
+            if (next !== 'share') setFocusedShareNodeId(null);
+            setSection(next);
+            if (next === 'search') {
+              void refreshGlobalIndex();
+            }
+          }}
+          onSelectWorkspaceView={(view) => {
+            setFocusedShareNodeId(null);
+            if (view === 'conversation') {
+              setConversationEntryMode('tree');
+            }
+            setWorkspaceView(view);
+            setSection('workspace');
+            if (view === 'insights') {
+              void refreshGlobalIndex();
+            }
+          }}
+          onOpenSearchPopup={() => {
+            setSearchPopupOpen(true);
             void refreshGlobalIndex();
-          }
-        }}
-        onSelectWorkspaceView={(view) => {
-          setFocusedShareNodeId(null);
-          setWorkspaceView(view);
-          setSection('workspace');
-          if (view === 'insights') {
-            void refreshGlobalIndex();
-          }
-        }}
-        onOpenSearchPopup={() => {
-          setSearchPopupOpen(true);
-          void refreshGlobalIndex();
-        }}
-        inboxBadgeCount={inboxBadgeCount}
-        memberships={memberships}
-        activeSpaceId={activeSpaceId}
-        activeSpace={activeSpace}
-        collections={collections}
-        collectionsBySpace={cachedCollectionsBySpace}
-        selectedCollectionId={selectedCollectionId}
-        totalNodesCount={nodes.length}
-        unsortedNodesCount={unsortedNodesCount}
-        canEdit={canEdit}
-        onSelectSpace={(spaceId) => {
-          setActiveSpaceId(spaceId);
-          setSelectedCollectionId('all');
-          setFocusedShareNodeId(null);
-          setSection('workspace');
-          setWorkspaceView('folder');
-        }}
-        onExpandSpace={(spaceId) => void handleExpandSpace(spaceId)}
-        onSelectCollection={(collectionId) => {
-          setSelectedCollectionId(collectionId);
-          setFocusedShareNodeId(null);
-          setSection('workspace');
-          setWorkspaceView('folder');
-        }}
-        onCreateSpace={() => setSpaceModalOpen(true)}
-        onJoinSpace={() => setJoinModalOpen(true)}
-        onCreateCollection={(parentId, kind) => openCreateCollectionModal(parentId || '', kind || 'folder')}
-      />
+          }}
+          inboxBadgeCount={inboxBadgeCount}
+          memberships={memberships}
+          activeSpaceId={activeSpaceId}
+          activeSpace={activeSpace}
+          collections={collections}
+          collectionsBySpace={cachedCollectionsBySpace}
+          selectedCollectionId={selectedCollectionId}
+          totalNodesCount={nodes.length}
+          unsortedNodesCount={unsortedNodesCount}
+          canEdit={canEdit}
+          onSelectSpace={(spaceId) => {
+            setActiveSpaceId(spaceId);
+            setSelectedCollectionId('all');
+            setFocusedShareNodeId(null);
+            setSection('workspace');
+            setWorkspaceView('folder');
+          }}
+          onExpandSpace={(spaceId) => void handleExpandSpace(spaceId)}
+          onSelectCollection={(collectionId) => {
+            setSelectedCollectionId(collectionId);
+            setFocusedShareNodeId(null);
+            setSection('workspace');
+            setWorkspaceView('folder');
+          }}
+          onCreateSpace={() => setSpaceModalOpen(true)}
+          onJoinSpace={() => setJoinModalOpen(true)}
+          onCreateCollection={(parentId, kind) => openCreateCollectionModal(parentId || '', kind || 'folder')}
+        />
+      </Suspense>
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 relative z-10">
@@ -1018,8 +1215,9 @@ export default function App() {
               <Menu className="w-4 h-4" />
             </button>
 
-            <span className="lg:hidden text-base font-bold tracking-tight font-display text-zinc-900 dark:text-white truncate">
-              WishLoop
+            <span className="lg:hidden flex items-center gap-2 text-base font-bold tracking-tight font-display text-zinc-900 dark:text-white uppercase truncate">
+              <WishLoopLogo size="xs" alt="WishLoop" />
+              <span>WISHLOOP</span>
             </span>
           </div>
 
@@ -1143,7 +1341,8 @@ export default function App() {
               </div>
             </div>
           ) : section === 'profile' ? (
-            <PersonalProfilePage
+            <Suspense fallback={VIEW_LOADING_FALLBACK}>
+              <PersonalProfilePage
               currentUserId={user.uid}
               fallbackDisplayName={user.displayName || user.email?.split('@')[0] || 'Member'}
               fallbackEmail={user.email || ''}
@@ -1181,8 +1380,10 @@ export default function App() {
               onOpenShareSpace={(spaceId) => handleOpenShareTree(spaceId, '')}
               onOpenNode={handleJumpToNode}
             />
+            </Suspense>
           ) : section === 'search' ? (
-            <SearchHistoryView
+            <Suspense fallback={VIEW_LOADING_FALLBACK}>
+              <SearchHistoryView
               initialQuery={searchInitialQuery}
               currentUserId={user.uid}
               friends={friends}
@@ -1203,8 +1404,10 @@ export default function App() {
               onRemoveFriend={(uid) => removeFriend(user.uid, uid)}
               onOpenProfile={(target) => setProfileModalTarget(target)}
             />
+            </Suspense>
           ) : section === 'share' && activeSpace ? (
-            <SharePageView
+            <Suspense fallback={VIEW_LOADING_FALLBACK}>
+              <SharePageView
               space={activeSpace}
               members={members}
               collections={collections}
@@ -1214,7 +1417,11 @@ export default function App() {
               currentUser={user}
               userRole={userRole}
               canEdit={canEdit}
+              friendRequests={friendRequests}
               shareablePeople={shareablePeople}
+              onSendFriendRequest={handleSendFriendRequest}
+              onRespondFriendRequest={handleRespondFriendRequest}
+              onCancelFriendRequest={handleCancelFriendRequest}
               onChangeFolderVisibility={handleChangeCollectionVisibility}
               onChangeNodeVisibility={handleChangeNodeVisibility}
               onShareLink={() =>
@@ -1262,7 +1469,9 @@ export default function App() {
                 await resolveBranchRequest(activeSpaceId, target, msgId);
               }}
             />
+            </Suspense>
           ) : (
+            <Suspense fallback={VIEW_LOADING_FALLBACK}>
             <div className="space-y-4">
               {workspaceView === 'home' && activeSpace && (
                 <HomeCanvasView
@@ -1278,6 +1487,10 @@ export default function App() {
                   canEdit={canEdit}
                   onOpenNode={(nodeId) => {
                     setSelectedNodeId(nodeId);
+                    setConversationEntryMode('thread');
+                    if (activeSpaceId) {
+                      setVisitedConversationSpaces((prev) => ({ ...prev, [activeSpaceId]: true }));
+                    }
                     setWorkspaceView('conversation');
                   }}
                   onOpenFolder={(colId) => {
@@ -1379,12 +1592,17 @@ export default function App() {
                   }}
                   onOpenNode={(nodeId) => {
                     setSelectedNodeId(nodeId);
+                    setConversationEntryMode('thread');
+                    if (activeSpaceId) {
+                      setVisitedConversationSpaces((prev) => ({ ...prev, [activeSpaceId]: true }));
+                    }
                     setWorkspaceView('conversation');
                   }}
                   onOpenFolder={(colId) => {
                     setSelectedCollectionId(colId);
                     setWorkspaceView('folder');
                   }}
+                  onOpenProfile={(target) => setProfileModalTarget(target)}
                 />
               )}
 
@@ -1449,31 +1667,13 @@ export default function App() {
                   onUpdateNodeMedia={handleUpdateNodeMedia}
                   onOpenProfile={(target) => setProfileModalTarget(target)}
                   onOpenShareTree={handleOpenShareTree}
-                />
-              )}
-
-              {workspaceView === 'tree' && (
-                <TreeOutlineView
-                  nodes={filteredNodes}
-                  selectedNodeId={selectedNodeId}
-                  userRole={userRole}
-                  filterState={filterState}
-                  onChangeFilterState={setFilterState}
-                  members={members}
-                  collections={collections}
-                  onSelectNode={(id) => {
-                    setSelectedNodeId(id);
-                    setWorkspaceView('conversation');
+                  entryMode={conversationEntryMode}
+                  onExitTreeMode={() => {
+                    setConversationEntryMode('thread');
+                    if (activeSpaceId) {
+                      setVisitedConversationSpaces((prev) => ({ ...prev, [activeSpaceId]: true }));
+                    }
                   }}
-                  onAddChild={(nodeType, parent) =>
-                    setShareModalState({
-                      open: true,
-                      mode: 'create',
-                      nodeType,
-                      parentNode: parent,
-                      editingNode: null,
-                    })
-                  }
                 />
               )}
 
@@ -1484,6 +1684,10 @@ export default function App() {
                   canEdit={canEdit}
                   onOpenNode={(id) => {
                     setSelectedNodeId(id);
+                    setConversationEntryMode('thread');
+                    if (activeSpaceId) {
+                      setVisitedConversationSpaces((prev) => ({ ...prev, [activeSpaceId]: true }));
+                    }
                     setWorkspaceView('conversation');
                   }}
                   onEditNode={(n) =>
@@ -1522,6 +1726,10 @@ export default function App() {
                   selectedNodeId={selectedNodeId}
                   onOpenNode={(id) => {
                     setSelectedNodeId(id);
+                    setConversationEntryMode('thread');
+                    if (activeSpaceId) {
+                      setVisitedConversationSpaces((prev) => ({ ...prev, [activeSpaceId]: true }));
+                    }
                     setWorkspaceView('conversation');
                   }}
                   onOpenProfile={(target) => setProfileModalTarget(target)}
@@ -1543,6 +1751,10 @@ export default function App() {
                   onSelectRootLoop={(loopId) => setSelectedNodeId(loopId)}
                   onOpenNode={(id) => {
                     setSelectedNodeId(id);
+                    setConversationEntryMode('thread');
+                    if (activeSpaceId) {
+                      setVisitedConversationSpaces((prev) => ({ ...prev, [activeSpaceId]: true }));
+                    }
                     setWorkspaceView('conversation');
                   }}
                   onQuickDecision={async (target, toStatus) => {
@@ -1571,6 +1783,10 @@ export default function App() {
                   }}
                   onOpenNode={(id) => {
                     setSelectedNodeId(id);
+                    setConversationEntryMode('thread');
+                    if (activeSpaceId) {
+                      setVisitedConversationSpaces((prev) => ({ ...prev, [activeSpaceId]: true }));
+                    }
                     setWorkspaceView('conversation');
                   }}
                   onOpenCreateCollection={(parentId, kind, vis) =>
@@ -1661,6 +1877,86 @@ export default function App() {
                   }
                   onOpenShareTree={handleOpenShareTree}
                   onOpenProfile={(target) => setProfileModalTarget(target)}
+                  onMoveCollection={
+                    canEdit && activeSpace
+                      ? async (collectionId, nextParentId) => {
+                          await moveCollectionToParent(
+                            activeSpace.id,
+                            collectionId,
+                            nextParentId,
+                            rawCollections
+                          );
+                        }
+                      : undefined
+                  }
+                  onCopyCollection={
+                    canEdit && activeSpace
+                      ? async (collection, nextParentId) => {
+                          await copyCollectionToParent(
+                            activeSpace.id,
+                            user,
+                            collection,
+                            nextParentId,
+                            rawNodes
+                          );
+                        }
+                      : undefined
+                  }
+                  onMoveNodes={
+                    canEdit && activeSpace
+                      ? async (nodeIds, nextCollectionId) => {
+                          await Promise.all(
+                            nodeIds.map((id) =>
+                              moveNodeToCollection(activeSpace.id, id, nextCollectionId)
+                            )
+                          );
+                        }
+                      : undefined
+                  }
+                  onCopyNodes={
+                    canEdit && activeSpace
+                      ? async (targetNodes, nextCollectionId) => {
+                          for (const node of targetNodes) {
+                            await copyNodeToCollection(
+                              activeSpace.id,
+                              user,
+                              node,
+                              nextCollectionId
+                            );
+                          }
+                        }
+                      : undefined
+                  }
+                  onDeleteNodes={
+                    canEdit && activeSpace
+                      ? async (nodeIds) => {
+                          const idSet = new Set(nodeIds);
+                          const deletable: string[] = [];
+                          let skipped = 0;
+                          for (const node of rawNodes) {
+                            if (!idSet.has(node.id)) continue;
+                            const allowed =
+                              isOwner ||
+                              (node.sharerId === user.uid && (node.messageCount || 0) === 0);
+                            if (allowed) {
+                              deletable.push(node.id);
+                            } else {
+                              skipped += 1;
+                            }
+                          }
+                          await Promise.all(
+                            deletable.map((id) => deleteLoopNode(activeSpace.id, id))
+                          );
+                          if (skipped > 0) {
+                            showVisibilityNotice(
+                              skipped === nodeIds.length
+                                ? 'Only the Space owner (or the author before replies) can delete selected items.'
+                                : `Deleted ${deletable.length} item${deletable.length === 1 ? '' : 's'}. ${skipped} required owner permission.`
+                            );
+                          }
+                        }
+                      : undefined
+                  }
                 />
               )}
 
@@ -1684,195 +1980,197 @@ export default function App() {
                 />
               )}
             </div>
+            </Suspense>
           )}
         </main>
       </div>
 
       {/* Modals */}
-      <ShareLinkModal
-        open={shareModalState.open}
-        mode={shareModalState.mode}
-        nodeType={shareModalState.nodeType}
-        parentNode={shareModalState.parentNode}
-        editingNode={shareModalState.editingNode}
-        collections={collections}
-        members={members}
-        defaultCollectionId={selectedCollectionId === 'all' ? '' : selectedCollectionId}
-        onClose={() =>
-          setShareModalState((prev) => ({ ...prev, open: false }))
-        }
-        onSubmit={async (payload) => {
-          if (!activeSpaceId || !user) return;
-          if (shareModalState.mode === 'edit' && shareModalState.editingNode) {
-            await updateNodeDetails(activeSpaceId, shareModalState.editingNode.id, payload);
-          } else {
-            const createdId = await createLoopNode(activeSpaceId, user, {
-              ...payload,
-              nodeType: shareModalState.nodeType,
-              parentNode: shareModalState.parentNode,
-            });
-            setSelectedNodeId(createdId);
-          }
-        }}
-      />
-
-      <CreateSpaceModal
-        open={spaceModalOpen}
-        onClose={() => setSpaceModalOpen(false)}
-        onCreate={async (payload) => {
-          const newId = await createSpace(user, payload);
-          setActiveSpaceId(newId);
-          setSelectedCollectionId('all');
-          setSection('workspace');
-          setWorkspaceView('folder');
-        }}
-      />
-
-      <CreateCollectionModal
-        open={collectionModalOpen}
-        collections={collections}
-        defaultParentId={collectionModalDefaults.parentId}
-        defaultKind={collectionModalDefaults.kind}
-        defaultVisibility={
-          collectionModalDefaults.visibility ||
-          (() => {
-            if (collectionModalDefaults.parentId && activeSpace) {
-              const parentCol = rawCollections.find((c) => c.id === collectionModalDefaults.parentId);
-              if (parentCol) {
-                return resolveCollectionVisibility(
-                  activeSpace.visibility,
-                  rawCollections,
-                  parentCol,
-                  activeSpace.name
-                ).visibility;
+      {shareModalMounted && (
+        <Suspense fallback={null}>
+          <ShareLinkModal
+            open={shareModalState.open}
+            mode={shareModalState.mode}
+            nodeType={shareModalState.nodeType}
+            parentNode={shareModalState.parentNode}
+            editingNode={shareModalState.editingNode}
+            collections={collections}
+            members={members}
+            defaultCollectionId={selectedCollectionId === 'all' ? '' : selectedCollectionId}
+            onClose={() =>
+              setShareModalState((prev) => ({ ...prev, open: false }))
+            }
+            onSubmit={async (payload) => {
+              if (!activeSpaceId || !user) return;
+              if (shareModalState.mode === 'edit' && shareModalState.editingNode) {
+                await updateNodeDetails(activeSpaceId, shareModalState.editingNode.id, payload);
+              } else {
+                const createdId = await createLoopNode(activeSpaceId, user, {
+                  ...payload,
+                  nodeType: shareModalState.nodeType,
+                  parentNode: shareModalState.parentNode,
+                });
+                setSelectedNodeId(createdId);
               }
+            }}
+          />
+        </Suspense>
+      )}
+
+      {spaceModalMounted && (
+        <Suspense fallback={null}>
+          <CreateSpaceModal
+            open={spaceModalOpen}
+            collections={collections}
+            spaceName={activeSpace?.name || 'Space'}
+            spaceVisibility={activeSpace?.visibility || 'private'}
+            availableUsers={shareablePeople}
+            defaultParentId={selectedCollectionId !== 'all' ? selectedCollectionId : ''}
+            defaultTab="folder"
+            canEditInSpace={Boolean(activeSpace && canEdit)}
+            onClose={() => setSpaceModalOpen(false)}
+            onCreateCollection={activeSpace && canEdit ? handleCreateCollection : undefined}
+            onQuickAddLink={
+              activeSpace && canEdit
+                ? () =>
+                    setShareModalState({
+                      open: true,
+                      mode: 'create',
+                      nodeType: 'loop',
+                      parentNode: null,
+                      editingNode: null,
+                    })
+                : undefined
             }
-            return activeSpace?.visibility === 'private' ? 'private' : 'shared';
-          })()
-        }
-        spaceVisibility={activeSpace?.visibility || 'shared'}
-        spaceName={activeSpace?.name || 'Space'}
-        availableUsers={shareablePeople}
-        onClose={() => setCollectionModalOpen(false)}
-        onCreate={async (payload) => {
-          if (!activeSpaceId || !activeSpace) return;
-          const colId = await createCollection(activeSpaceId, user, {
-            ...payload,
-            sharedWithUids: payload.visibility === 'shared' ? payload.sharedWithUids : [],
-          });
-          if (payload.widenParents && payload.visibility !== 'private') {
-            const synthetic: CollectionItem = {
-              id: colId,
-              spaceId: activeSpaceId,
-              title: payload.title,
-              occasion: payload.occasion,
-              description: payload.description,
-              visibility: payload.visibility,
-              parentId: payload.parentId || '',
-              kind: payload.kind || 'folder',
-              sharedWithUids: payload.visibility === 'shared' ? payload.sharedWithUids || [] : [],
-              createdBy: user.uid,
-              createdAt: null,
-              updatedAt: null,
-            };
-            const plan = buildVisibilityMutationPlan({
-              spaceId: activeSpaceId,
-              spaceVisibility: activeSpace.visibility,
-              collections: [...rawCollections, synthetic],
-              nodes: rawNodes,
-              targetKind: 'collection',
-              targetId: colId,
-              nextVisibility: payload.visibility,
-              nextSharedWithUids: payload.visibility === 'shared' ? payload.sharedWithUids : [],
-              options: { widenParents: true },
-              canWidenSpace: isOwner,
-            });
-            if (plan.blockedBySpace) {
-              showVisibilityNotice(
-                'Folder created, but only the Space owner can widen the top-level Space to public.'
-              );
-            } else {
-              await applyVisibilityMutationPlan(activeSpaceId, activeSpace.ownerId, plan);
+            onCreate={async (payload) => {
+              const newId = await createSpace(user, payload);
+              setActiveSpaceId(newId);
+              setSelectedCollectionId('all');
+              setSection('workspace');
+              setWorkspaceView('folder');
+            }}
+          />
+        </Suspense>
+      )}
+
+      {collectionModalMounted && (
+        <Suspense fallback={null}>
+          <CreateCollectionModal
+            open={collectionModalOpen}
+            collections={collections}
+            defaultParentId={collectionModalDefaults.parentId}
+            defaultKind={collectionModalDefaults.kind}
+            defaultVisibility={
+              collectionModalDefaults.visibility ||
+              (() => {
+                if (collectionModalDefaults.parentId && activeSpace) {
+                  const parentCol = rawCollections.find((c) => c.id === collectionModalDefaults.parentId);
+                  if (parentCol) {
+                    return resolveCollectionVisibility(
+                      activeSpace.visibility,
+                      rawCollections,
+                      parentCol,
+                      activeSpace.name
+                    ).visibility;
+                  }
+                }
+                return activeSpace?.visibility === 'private' ? 'private' : 'shared';
+              })()
             }
-          }
-          setSelectedCollectionId(colId);
-          setWorkspaceView('folder');
-        }}
-      />
+            spaceVisibility={activeSpace?.visibility || 'shared'}
+            spaceName={activeSpace?.name || 'Space'}
+            availableUsers={shareablePeople}
+            onClose={() => setCollectionModalOpen(false)}
+            onCreate={handleCreateCollection}
+          />
+        </Suspense>
+      )}
 
-      <JoinInviteModal
-        open={joinModalOpen}
-        initialCode={pendingInviteCode}
-        userEmail={user.email || ''}
-        onClose={() => {
-          setJoinModalOpen(false);
-          setPendingInviteCode('');
-          if (window.location.search.includes('invite=')) {
-            window.history.replaceState({}, '', '/');
-          }
-        }}
-        onJoin={async (invite: SpaceInvite) => {
-          await acceptSpaceInvite(invite, user);
-          setActiveSpaceId(invite.spaceId);
-          setSection('workspace');
-        }}
-      />
+      {joinModalMounted && (
+        <Suspense fallback={null}>
+          <JoinInviteModal
+            open={joinModalOpen}
+            initialCode={pendingInviteCode}
+            userEmail={user.email || ''}
+            onClose={() => {
+              setJoinModalOpen(false);
+              setPendingInviteCode('');
+              if (window.location.search.includes('invite=')) {
+                window.history.replaceState({}, '', '/');
+              }
+            }}
+            onJoin={async (invite: SpaceInvite) => {
+              await acceptSpaceInvite(invite, user);
+              setActiveSpaceId(invite.spaceId);
+              setSection('workspace');
+            }}
+          />
+        </Suspense>
+      )}
 
-      <SearchQuickModal
-        open={searchPopupOpen}
-        initialQuery={searchInitialQuery}
-        currentUserId={user.uid}
-        friends={friends}
-        friendRequests={friendRequests}
-        members={members}
-        memberships={memberships}
-        nodes={globalNodes}
-        messages={globalMessages}
-        decisions={globalDecisions}
-        onClose={() => setSearchPopupOpen(false)}
-        onJumpToNode={handleJumpToNode}
-        onSubmitToSearchPage={(q) => {
-          setSearchInitialQuery(q);
-          setSection('search');
-        }}
-        onAddFriend={handleToggleFriend}
-        onSendFriendRequest={handleSendFriendRequest}
-        onRespondFriendRequest={handleRespondFriendRequest}
-        onCancelFriendRequest={handleCancelFriendRequest}
-        onRemoveFriend={(uid) => removeFriend(user.uid, uid)}
-        onOpenProfile={(target) => setProfileModalTarget(target)}
-      />
+      {searchPopupMounted && (
+        <Suspense fallback={null}>
+          <SearchQuickModal
+            open={searchPopupOpen}
+            initialQuery={searchInitialQuery}
+            currentUserId={user.uid}
+            friends={friends}
+            friendRequests={friendRequests}
+            members={members}
+            memberships={memberships}
+            nodes={globalNodes}
+            messages={globalMessages}
+            decisions={globalDecisions}
+            onClose={() => setSearchPopupOpen(false)}
+            onJumpToNode={handleJumpToNode}
+            onSubmitToSearchPage={(q) => {
+              setSearchInitialQuery(q);
+              setSection('search');
+            }}
+            onAddFriend={handleToggleFriend}
+            onSendFriendRequest={handleSendFriendRequest}
+            onRespondFriendRequest={handleRespondFriendRequest}
+            onCancelFriendRequest={handleCancelFriendRequest}
+            onRemoveFriend={(uid) => removeFriend(user.uid, uid)}
+            onOpenProfile={(target) => setProfileModalTarget(target)}
+          />
+        </Suspense>
+      )}
 
-      <ProfileModal
-        target={profileModalTarget}
-        currentUserId={user.uid}
-        friends={friends}
-        friendRequests={friendRequests}
-        memberships={memberships}
-        members={members}
-        activeSpace={activeSpace}
-        allCollections={collections}
-        canShareActiveSpace={userRole === 'owner' && activeSpace?.visibility !== 'private'}
-        nodes={globalNodes}
-        messages={globalMessages}
-        decisions={globalDecisions}
-        onClose={() => setProfileModalTarget(null)}
-        onToggleFriend={handleToggleFriend}
-        onSendFriendRequest={handleSendFriendRequest}
-        onRespondFriendRequest={handleRespondFriendRequest}
-        onCancelFriendRequest={handleCancelFriendRequest}
-        onRemoveFriend={(uid) => removeFriend(user.uid, uid)}
-        onShareActiveSpace={handleShareActiveSpaceToFriend}
-        onSwitchProfile={(nextTarget) => setProfileModalTarget(nextTarget)}
-        onOpenNode={handleJumpToNode}
-        onSelectSpace={(spaceId, collectionId) => {
-          setActiveSpaceId(spaceId);
-          setSelectedCollectionId(collectionId || 'all');
-          setFocusedShareNodeId(null);
-          setSection('workspace');
-          setWorkspaceView('folder');
-        }}
-      />
+      {profileModalMounted && (
+        <Suspense fallback={null}>
+          <ProfileModal
+            target={profileModalTarget}
+            currentUserId={user.uid}
+            friends={friends}
+            friendRequests={friendRequests}
+            memberships={memberships}
+            members={members}
+            activeSpace={activeSpace}
+            allCollections={collections}
+            canShareActiveSpace={userRole === 'owner' && activeSpace?.visibility !== 'private'}
+            nodes={globalNodes}
+            messages={globalMessages}
+            decisions={globalDecisions}
+            onClose={() => setProfileModalTarget(null)}
+            onToggleFriend={handleToggleFriend}
+            onSendFriendRequest={handleSendFriendRequest}
+            onRespondFriendRequest={handleRespondFriendRequest}
+            onCancelFriendRequest={handleCancelFriendRequest}
+            onRemoveFriend={(uid) => removeFriend(user.uid, uid)}
+            onShareActiveSpace={handleShareActiveSpaceToFriend}
+            onSwitchProfile={(nextTarget) => setProfileModalTarget(nextTarget)}
+            onOpenNode={handleJumpToNode}
+            onSelectSpace={(spaceId, collectionId) => {
+              setActiveSpaceId(spaceId);
+              setSelectedCollectionId(collectionId || 'all');
+              setFocusedShareNodeId(null);
+              setSection('workspace');
+              setWorkspaceView('folder');
+            }}
+          />
+        </Suspense>
+      )}
     </div>
     </PrivateShareNotifyProvider>
   );

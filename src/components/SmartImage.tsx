@@ -9,11 +9,12 @@ interface SmartImageProps {
   source?: string;
   nodeType?: NodeType;
   fit?: 'cover' | 'contain';
+  eager?: boolean;
   className?: string;
 }
 
 const SAFE_IMAGE_DATA_URL =
-  /^data:image\/(png|jpeg|jpg|webp|gif|avif|bmp|tiff|x-icon|vnd\.microsoft\.icon|svg\+xml);(charset=utf-8;)?base64,/i;
+  /^data:image\/(png|jpeg|jpg|webp|gif|avif|bmp|tiff|x-icon|vnd\.microsoft\.icon);(charset=utf-8;)?base64,/i;
 
 function isSafeImageSrc(value?: string): boolean {
   if (!value) return false;
@@ -29,6 +30,7 @@ export function SmartImage({
   source,
   nodeType = 'loop',
   fit = 'cover',
+  eager = false,
   className = 'w-full h-40',
 }: SmartImageProps) {
   const [attempt, setAttempt] = useState<'direct' | 'proxy' | 'failed'>('direct');
@@ -70,6 +72,8 @@ export function SmartImage({
           src={effectiveSrc}
           alt={alt}
           referrerPolicy="no-referrer"
+          loading={eager ? 'eager' : 'lazy'}
+          decoding="async"
           onError={() => {
             if (attempt === 'direct' && isExternalHttp) {
               setAttempt('proxy');

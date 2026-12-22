@@ -1,6 +1,4 @@
 import {
-  Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -15,36 +13,22 @@ interface ChartThemeProps {
   theme: 'light' | 'dark';
 }
 
-const BRANCH_ACTIVITY_DATA = [
-  { day: 'Mon', loops: 2, branches: 5, comments: 11 },
-  { day: 'Tue', loops: 3, branches: 8, comments: 18 },
-  { day: 'Wed', loops: 4, branches: 11, comments: 27 },
-  { day: 'Thu', loops: 4, branches: 14, comments: 36 },
-  { day: 'Fri', loops: 5, branches: 16, comments: 44 },
-  { day: 'Sat', loops: 6, branches: 18, comments: 52 },
-];
-
+// Exact USD prices and statuses from src/data/demoSeed.ts (Studio Seating Loop)
 const PRICE_COMPARE_DATA = [
-  { name: 'Leap V2', price: 107900, status: 'Input requested', fill: '#F59E0B' },
-  { name: 'Aeron Base', price: 119900, status: 'Shortlisted', fill: '#FF2469' },
-  { name: 'Aeron Size B', price: 125900, status: 'Selected', fill: '#10B981' },
-  { name: 'ErgoChair Pro', price: 41500, status: 'Rejected', fill: '#71717A' },
+  { name: 'ErgoChair Pro', price: 499, status: 'Rejected', fill: '#71717A' },
+  { name: 'Leap V2', price: 1299, status: 'Exploring', fill: '#F59E0B' },
+  { name: 'Aeron Base', price: 1445, status: 'Shortlisted', fill: '#FF2469' },
+  { name: 'Size B Variant', price: 1520, status: 'Selected', fill: '#10B981' },
 ];
 
+// Exact decision status distribution across src/data/demoSeed.ts (19 total demo nodes)
 const DECISION_FUNNEL_DATA = [
   { stage: 'Exploring', count: 6, fill: '#A1A1AA' },
-  { stage: 'Shortlisted', count: 4, fill: '#FF2469' },
+  { stage: 'Shortlisted', count: 6, fill: '#FF2469' },
   { stage: 'Selected', count: 2, fill: '#10B981' },
   { stage: 'Finalized', count: 3, fill: '#FF4081' },
-  { stage: 'Postponed', count: 2, fill: '#F59E0B' },
-  { stage: 'Rejected', count: 2, fill: '#52525B' },
-];
-
-const SPEC_BENCHMARK_DATA = [
-  { metric: 'Warranty (yrs)', aeron: 12, leap: 12 },
-  { metric: 'Cooling Flow', aeron: 9, leap: 6 },
-  { metric: 'Lumbar Flex', aeron: 8, leap: 9 },
-  { metric: 'Desk Fit', aeron: 9, leap: 8 },
+  { stage: 'Postponed', count: 1, fill: '#F59E0B' },
+  { stage: 'Rejected', count: 1, fill: '#52525B' },
 ];
 
 function getChartColors(theme: 'light' | 'dark') {
@@ -57,65 +41,10 @@ function getChartColors(theme: 'light' | 'dark') {
   };
 }
 
-export function BranchActivityChart({ theme }: ChartThemeProps) {
-  const c = getChartColors(theme);
-  return (
-    <div className="w-full h-44">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={BRANCH_ACTIVITY_DATA} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
-          <defs>
-            <linearGradient id="wlPinkArea" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor="#FF2469" stopOpacity={0.42} />
-              <stop offset="95%" stopColor="#FF2469" stopOpacity={0.0} />
-            </linearGradient>
-            <linearGradient id="wlMutedArea" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor="#FF4081" stopOpacity={0.22} />
-              <stop offset="95%" stopColor="#FF4081" stopOpacity={0.0} />
-            </linearGradient>
-          </defs>
-          <CartesianGrid strokeDasharray="3 3" stroke={c.grid} vertical={false} />
-          <XAxis
-            dataKey="day"
-            tick={{ fill: c.axis, fontSize: 11 }}
-            axisLine={false}
-            tickLine={false}
-          />
-          <YAxis tick={{ fill: c.axis, fontSize: 11 }} axisLine={false} tickLine={false} />
-          <Tooltip
-            contentStyle={{
-              backgroundColor: c.tooltipBg,
-              borderColor: c.tooltipBorder,
-              borderRadius: '10px',
-              color: c.tooltipText,
-              fontSize: '12px',
-            }}
-          />
-          <Area
-            type="monotone"
-            dataKey="comments"
-            name="Isolated replies"
-            stroke="#FF2469"
-            strokeWidth={2}
-            fill="url(#wlPinkArea)"
-          />
-          <Area
-            type="monotone"
-            dataKey="branches"
-            name="Branch options"
-            stroke="#FF4081"
-            strokeWidth={1.75}
-            fill="url(#wlMutedArea)"
-          />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
 export function PriceCompareChart({ theme }: ChartThemeProps) {
   const c = getChartColors(theme);
   return (
-    <div className="w-full h-48">
+    <div className="w-full h-44">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={PRICE_COMPARE_DATA} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke={c.grid} vertical={false} />
@@ -129,10 +58,10 @@ export function PriceCompareChart({ theme }: ChartThemeProps) {
             tick={{ fill: c.axis, fontSize: 11 }}
             axisLine={false}
             tickLine={false}
-            tickFormatter={(v: number) => `₹${v.toLocaleString('en-IN')}`}
+            tickFormatter={(v: number) => `$${v.toLocaleString('en-US')}`}
           />
           <Tooltip
-            formatter={(value) => [`₹${Number(value ?? 0).toLocaleString('en-IN')} INR`, 'Price']}
+            formatter={(value) => [`$${Number(value ?? 0).toLocaleString('en-US')} USD`, 'Price']}
             contentStyle={{
               backgroundColor: c.tooltipBg,
               borderColor: c.tooltipBorder,
@@ -155,7 +84,7 @@ export function PriceCompareChart({ theme }: ChartThemeProps) {
 export function DecisionMixChart({ theme }: ChartThemeProps) {
   const c = getChartColors(theme);
   return (
-    <div className="w-full h-48">
+    <div className="w-full h-44">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart
           data={DECISION_FUNNEL_DATA}
@@ -163,7 +92,13 @@ export function DecisionMixChart({ theme }: ChartThemeProps) {
           margin={{ top: 4, right: 16, left: 10, bottom: 0 }}
         >
           <CartesianGrid strokeDasharray="3 3" stroke={c.grid} horizontal={false} />
-          <XAxis type="number" tick={{ fill: c.axis, fontSize: 11 }} axisLine={false} tickLine={false} />
+          <XAxis
+            type="number"
+            allowDecimals={false}
+            tick={{ fill: c.axis, fontSize: 11 }}
+            axisLine={false}
+            tickLine={false}
+          />
           <YAxis
             type="category"
             dataKey="stage"
@@ -173,7 +108,7 @@ export function DecisionMixChart({ theme }: ChartThemeProps) {
             tickLine={false}
           />
           <Tooltip
-            formatter={(value) => [`${Number(value ?? 0)} branches`, 'Count']}
+            formatter={(value) => [`${Number(value ?? 0)} items`, 'Count']}
             contentStyle={{
               backgroundColor: c.tooltipBg,
               borderColor: c.tooltipBorder,
@@ -182,47 +117,11 @@ export function DecisionMixChart({ theme }: ChartThemeProps) {
               fontSize: '12px',
             }}
           />
-          <Bar dataKey="count" radius={[0, 6, 6, 0]} barSize={16}>
+          <Bar dataKey="count" radius={[0, 6, 6, 0]} barSize={15}>
             {DECISION_FUNNEL_DATA.map((entry, idx) => (
               <Cell key={idx} fill={entry.fill} />
             ))}
           </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-export function SpecBenchmarkChart({ theme }: ChartThemeProps) {
-  const c = getChartColors(theme);
-  return (
-    <div className="w-full h-56">
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={SPEC_BENCHMARK_DATA} margin={{ top: 10, right: 10, left: -18, bottom: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke={c.grid} vertical={false} />
-          <XAxis
-            dataKey="metric"
-            tick={{ fill: c.axis, fontSize: 11 }}
-            axisLine={false}
-            tickLine={false}
-          />
-          <YAxis tick={{ fill: c.axis, fontSize: 11 }} axisLine={false} tickLine={false} />
-          <Tooltip
-            contentStyle={{
-              backgroundColor: c.tooltipBg,
-              borderColor: c.tooltipBorder,
-              borderRadius: '10px',
-              color: c.tooltipText,
-              fontSize: '12px',
-            }}
-          />
-          <Bar dataKey="aeron" name="Herman Miller Aeron" fill="#FF2469" radius={[6, 6, 0, 0]} />
-          <Bar
-            dataKey="leap"
-            name="Steelcase Leap V2"
-            fill={theme === 'dark' ? '#52525B' : '#A1A1AA'}
-            radius={[6, 6, 0, 0]}
-          />
         </BarChart>
       </ResponsiveContainer>
     </div>

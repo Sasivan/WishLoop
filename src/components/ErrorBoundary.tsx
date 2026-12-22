@@ -1,5 +1,9 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { createSafeLogger, safeSerializeError } from '../utils/safeLogger.ts';
+import { toUserFacingError } from '../utils/safeErrors.ts';
+
+const boundaryLogger = createSafeLogger('error-boundary');
 
 interface Props {
   children: ReactNode;
@@ -19,12 +23,20 @@ export class ErrorBoundary extends Component<Props, State> {
   public static getDerivedStateFromError(error: Error): State {
     return {
       hasError: true,
-      message: error.message || 'An unexpected error occurred.',
+      message: toUserFacingError(
+        error,
+        'An unexpected error interrupted this session. Reload to recover your workspace.'
+      ),
     };
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('WishLoop ErrorBoundary caught:', error, errorInfo);
+    boundaryLogger.error('ErrorBoundary caught render error', {
+      operation: 'react.errorBoundary',
+      errorCode: 'render_error',
+      error: safeSerializeError(error),
+      hasComponentStack: Boolean(errorInfo?.componentStack),
+    });
   }
 
   public render() {
@@ -37,9 +49,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <h2 className="text-base font-semibold">Something interrupted this session</h2>
             </div>
             <p className="text-sm text-stone-600 dark:text-zinc-400 leading-relaxed break-words">
-              {this.state.message.startsWith('{')
-                ? 'A database permission or validation check rejected an operation. Reload to recover your workspace.'
-                : this.state.message}
+              {this.state.message}
             </p>
             <button
               type="button"

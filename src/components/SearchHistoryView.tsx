@@ -34,12 +34,24 @@ import {
   evaluateFilterState,
   type AdvancedFilterState,
 } from '../utils/filterEngine';
+import {
+  sortItemsWithState,
+  type SortFieldOption,
+  type SortState,
+} from '../utils/sortEngine';
 import { formatPriceDisplay, formatTimestamp } from '../utils/urlSafety';
 import { SmartImage } from './SmartImage';
 import { DecisionStatusLabel, NodeTypeLabel } from './StatusIndicator';
 import type { ProfileTarget } from './UserProfilePanel';
 import { NotionFilterButton } from './ui/AdvancedFilterBar';
 import { CustomSelect } from './ui/CustomSelect';
+import { SortControlButton } from './ui/SortControlButton';
+
+const SEARCH_SORT_FIELDS: readonly SortFieldOption<'title' | 'price' | 'date'>[] = [
+  { id: 'title', label: 'Name / Title', type: 'text' },
+  { id: 'price', label: 'Price', type: 'number' },
+  { id: 'date', label: 'Date', type: 'date' },
+];
 
 interface SearchHistoryViewProps {
   initialQuery?: string;
@@ -100,6 +112,10 @@ export function SearchHistoryView({
   const [peopleResults, setPeopleResults] = useState<UsernameRecord[]>([]);
   const [peopleLoading, setPeopleLoading] = useState(false);
   const [friendBusyUid, setFriendBusyUid] = useState('');
+  const [sortState, setSortState] = useState<SortState<'title' | 'price' | 'date'>>({
+    field: 'title',
+    direction: 'default',
+  });
 
   useEffect(() => {
     setQueryText(initialQuery);
@@ -196,7 +212,7 @@ export function SearchHistoryView({
   const matchedNodes = useMemo(() => {
     if (kindFilter !== 'all' && kindFilter !== 'items') return [];
     const contentTerm = term.startsWith('@') ? term.slice(1) : term;
-    return advancedFilteredNodes.filter((n) => {
+    const filtered = advancedFilteredNodes.filter((n) => {
       if (spaceFilter !== 'all' && n.spaceId !== spaceFilter) return false;
       if (!contentTerm) return true;
       return (
@@ -208,14 +224,19 @@ export function SearchHistoryView({
         Object.values(n.specs || {}).some((v) => v.toLowerCase().includes(contentTerm))
       );
     });
-  }, [advancedFilteredNodes, kindFilter, spaceFilter, term]);
+    return sortItemsWithState(filtered, sortState, {
+      title: { type: 'text', get: (n) => n.title },
+      price: { type: 'number', get: (n) => n.price },
+      date: { type: 'date', get: (n) => n.updatedAt || n.createdAt },
+    });
+  }, [advancedFilteredNodes, kindFilter, spaceFilter, term, sortState]);
 
   const activeRulesCount = useMemo(() => countActiveRules(filterState), [filterState]);
 
   const matchedMessages = useMemo(() => {
     if (kindFilter !== 'all' && kindFilter !== 'conversations') return [];
     const contentTerm = term.startsWith('@') ? term.slice(1) : term;
-    return messages.filter((m) => {
+    const filtered = messages.filter((m) => {
       if (spaceFilter !== 'all' && m.spaceId !== spaceFilter) return false;
       if (activeRulesCount > 0 && !advancedFilteredNodeIds.has(m.nodeId)) {
         return false;
@@ -226,12 +247,18 @@ export function SearchHistoryView({
         m.authorName.toLowerCase().includes(contentTerm)
       );
     });
-  }, [messages, kindFilter, spaceFilter, activeRulesCount, advancedFilteredNodeIds, term]);
+    if (sortState.direction === 'default') return filtered;
+    return sortItemsWithState(filtered, sortState, {
+      title: { type: 'text', get: (m) => m.body || m.authorName },
+      price: { type: 'number', get: (m) => nodeMap.get(m.nodeId)?.price },
+      date: { type: 'date', get: (m) => m.createdAt },
+    });
+  }, [messages, kindFilter, spaceFilter, activeRulesCount, advancedFilteredNodeIds, term, sortState, nodeMap]);
 
   const matchedDecisions = useMemo(() => {
     if (kindFilter !== 'all' && kindFilter !== 'decisions') return [];
     const contentTerm = term.startsWith('@') ? term.slice(1) : term;
-    return decisions.filter((d) => {
+    const filtered = decisions.filter((d) => {
       if (spaceFilter !== 'all' && d.spaceId !== spaceFilter) return false;
       if (activeRulesCount > 0 && !advancedFilteredNodeIds.has(d.nodeId)) {
         return false;
@@ -245,6 +272,12 @@ export function SearchHistoryView({
         nodeTitle.toLowerCase().includes(contentTerm)
       );
     });
+    if (sortState.direction === 'default') return filtered;
+    return sortItemsWithState(filtered, sortState, {
+      title: { type: 'text', get: (d) => nodeMap.get(d.nodeId)?.title || d.actorName },
+      price: { type: 'number', get: (d) => nodeMap.get(d.nodeId)?.price },
+      date: { type: 'date', get: (d) => d.createdAt },
+    });
   }, [
     decisions,
     kindFilter,
@@ -253,7 +286,17 @@ export function SearchHistoryView({
     advancedFilteredNodeIds,
     term,
     nodeMap,
+    sortState,
   ]);
+
+  const sortedPeopleResults = useMemo(() => {
+    if (sortState.direction === 'default' || sortState.field === 'price') return peopleResults;
+    return sortItemsWithState(peopleResults, sortState, {
+      title: { type: 'text', get: (u) => u.displayName || u.username },
+      price: { type: 'number', get: () => null },
+      date: { type: 'date', get: (u) => u.createdAt },
+    });
+  }, [peopleResults, sortState]);
 
   const incomingReqByUid = useMemo(() => {
     const map = new Map<string, FriendRequest>();
@@ -377,6 +420,12 @@ export function SearchHistoryView({
             ))}
           </div>
 
+          <SortControlButton
+            state={sortState}
+            fields={SEARCH_SORT_FIELDS}
+            onChange={setSortState}
+          />
+
           <NotionFilterButton
             value={filterState}
             onChange={setFilterState}
@@ -390,17 +439,17 @@ export function SearchHistoryView({
       <div className="space-y-6">
         {/* People Results */}
         {(kindFilter === 'all' || kindFilter === 'people') &&
-          (peopleResults.length > 0 || peopleLoading) && (
+          (sortedPeopleResults.length > 0 || peopleLoading) && (
             <section className="space-y-2.5">
               <h2 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5" />
-                  <span>People &amp; @Usernames ({peopleResults.length})</span>
+                  <span>People &amp; @Usernames ({sortedPeopleResults.length})</span>
                 </span>
                 {peopleLoading && <span className="text-[11px] font-normal">Searching directory...</span>}
               </h2>
               <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl divide-y divide-zinc-200 dark:divide-white/10">
-                {peopleResults.map((u) => {
+                {sortedPeopleResults.map((u) => {
                   const isFriend = friendUidSet.has(u.uid);
                   const incoming = incomingReqByUid.get(u.uid);
                   const outgoing = outgoingReqByUid.get(u.uid);

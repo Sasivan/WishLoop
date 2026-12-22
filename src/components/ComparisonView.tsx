@@ -1,16 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
-  BookmarkCheck,
-  Check,
-  CheckCheck,
   ExternalLink,
   GitBranch,
-  IndianRupee,
-  ListChecks,
+  ListTree,
   MessageSquare,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import type {
@@ -24,13 +19,25 @@ import {
   EMPTY_FILTER_STATE,
   type AdvancedFilterState,
 } from '../utils/filterEngine';
+import { parseNumericPrice } from '../utils/price';
+import {
+  sortItemsWithState,
+  toSortableTimestampMs,
+  type SortFieldOption,
+  type SortState,
+} from '../utils/sortEngine';
 import { formatPriceDisplay, sanitizeExternalHref } from '../utils/urlSafety';
-import { LiveComparisonPriceChart, parseNumericPrice } from './LiveWorkspaceCharts';
 import { SmartImage } from './SmartImage';
 import { DecisionStatusLabel, NodeTypeLabel } from './StatusIndicator';
 import type { ProfileTarget } from './UserProfilePanel';
 import { NotionFilterButton } from './ui/AdvancedFilterBar';
 import { CustomSelect } from './ui/CustomSelect';
+import { NodeTreeSelectorPopup } from './ui/NodeTreeSelectorPopup';
+import { SortControlButton } from './ui/SortControlButton';
+
+const LiveComparisonPriceChart = lazy(() =>
+  import('./LiveWorkspaceCharts').then((m) => ({ default: m.LiveComparisonPriceChart }))
+);
 
 interface ComparisonViewProps {
   allNodes: LoopNode[];
@@ -48,6 +55,13 @@ interface ComparisonViewProps {
   onQuickDecision: (node: LoopNode, toStatus: DecisionStatus) => Promise<void>;
   onOpenProfile?: (target: ProfileTarget) => void;
 }
+
+const COMPARE_SORT_FIELDS: SortFieldOption[] = [
+  { id: 'price', label: 'Price', type: 'number' },
+  { id: 'title', label: 'Name', type: 'text' },
+  { id: 'replies', label: 'Replies', type: 'number' },
+  { id: 'date', label: 'Updated', type: 'date' },
+];
 
 export function ComparisonView({
   allNodes,
@@ -68,8 +82,11 @@ export function ComparisonView({
   const canEdit = userRole === 'owner' || userRole === 'editor';
   const [compareMode, setCompareMode] = useState<'loop' | 'manual'>('loop');
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerQuery, setPickerQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [sortState, setSortState] = useState<SortState>({ field: 'price', direction: 'default' });
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [labelColWidth, setLabelColWidth] = useState(176);
 
   const nodeMap = useMemo(() => new Map(allNodes.map((n) => [n.id, n])), [allNodes]);
 
@@ -94,50 +111,45 @@ export function ComparisonView({
     );
   }, [allNodes]);
 
-  const groupedPool = useMemo(() => {
-    const q = pickerQuery.trim().toLowerCase();
-    const groups = new Map<string, LoopNode[]>();
-    for (const item of allComparablePool) {
-      if (
-        q &&
-        !item.title.toLowerCase().includes(q) &&
-        !item.source.toLowerCase().includes(q)
-      ) {
-        continue;
-      }
-      const rootId = item.rootLoopId || item.id;
-      const list = groups.get(rootId) || [];
-      list.push(item);
-      groups.set(rootId, list);
-    }
-    return Array.from(groups.entries()).map(([rootId, items]) => ({
-      rootId,
-      rootTitle: nodeMap.get(rootId)?.title || items[0]?.title || 'Loop',
-      items,
-    }));
-  }, [allComparablePool, pickerQuery, nodeMap]);
-
   const comparedItems = useMemo(() => {
     const idSet = new Set(selectedIds);
     const pool = compareMode === 'loop' ? loopComparableItems : allComparablePool;
-    return pool.filter((item) => idSet.has(item.id));
-  }, [selectedIds, compareMode, loopComparableItems, allComparablePool]);
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = pool.filter(
+      (item) =>
+        idSet.has(item.id) &&
+        (!q ||
+          item.title.toLowerCase().includes(q) ||
+          (item.source || '').toLowerCase().includes(q) ||
+          (item.notes || '').toLowerCase().includes(q))
+    );
+    return sortItemsWithState(filtered, sortState, {
+      price: { type: 'number', get: (n) => parseNumericPrice(n.price) },
+      title: { type: 'text', get: (n) => n.title },
+      replies: { type: 'number', get: (n) => n.messageCount || 0 },
+      date: { type: 'date', get: (n) => toSortableTimestampMs(n.updatedAt || n.createdAt) },
+    });
+  }, [selectedIds, compareMode, loopComparableItems, allComparablePool, sortState, searchQuery]);
 
   const specKeys = useMemo(
     () => Array.from(new Set(comparedItems.flatMap((n) => Object.keys(n.specs || {})))),
     [comparedItems]
   );
 
-  const toggleItem = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+  const handleManualSelectionChange = (nextIds: string[]) => {
+    setCompareMode('manual');
+    setSelectedIds(nextIds);
+  };
+
+  const removeSelectedItem = (id: string) => {
+    setCompareMode('manual');
+    setSelectedIds((prev) => prev.filter((item) => item !== id));
   };
 
   const handleResetCompare = () => {
     setCompareMode('loop');
-    setPickerQuery('');
     setPickerOpen(false);
+    setSortState({ field: 'price', direction: 'default' });
     setSelectedIds(loopComparableItems.map((n) => n.id));
     if (onChangeFilterState) {
       onChangeFilterState(EMPTY_FILTER_STATE);
@@ -175,47 +187,28 @@ export function ComparisonView({
 
   return (
     <div className="space-y-4">
-      {/* Compact Icon-First Choice & Filter Control Bar */}
-      <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl px-4 py-3 space-y-3">
+      {/* Compact Toolbar: Left Tree Selection Toggle Button + Selected Summary + Right Loop/Sort/Filter Controls */}
+      <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl px-4 py-3 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-100 dark:bg-white/5 border border-zinc-200/70 dark:border-white/10">
-              <button
-                type="button"
-                onClick={() => setCompareMode('loop')}
-                title="Inside Loop"
-                aria-label="Compare inside Loop"
-                className={`inline-flex items-center gap-1.5 px-2.5 h-7 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  compareMode === 'loop'
-                    ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
-                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                }`}
-              >
-                <GitBranch className="w-3.5 h-3.5" />
-                <span>Loop</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCompareMode('manual');
-                  setPickerOpen(true);
-                }}
-                title="Manual pick across Loops"
-                aria-label="Manual pick across Loops"
-                className={`inline-flex items-center gap-1.5 px-2.5 h-7 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  compareMode === 'manual'
-                    ? 'bg-white dark:bg-white/12 text-zinc-900 dark:text-white shadow-xs'
-                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
-                }`}
-              >
-                <ListChecks className="w-3.5 h-3.5" />
-                <span>Pick</span>
-              </button>
-            </div>
-
-            <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
-              {comparedItems.length}/{allComparablePool.length}
-            </span>
+          {/* LEFT: Compact Tree-Selection Toggle Button & Live Summary */}
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setPickerOpen(true)}
+              aria-label="Open hierarchical item selector"
+              aria-expanded={pickerOpen}
+              className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                pickerOpen
+                  ? 'border-[#FF2469] bg-rose-50/80 dark:bg-[#FF2469]/15 text-[#E11D58] dark:text-[#FF5C8D]'
+                  : 'border-zinc-200 dark:border-white/12 bg-zinc-50 dark:bg-[#0D0D11] text-zinc-800 dark:text-zinc-100 hover:border-[#FF2469]/50 hover:bg-rose-50/40 dark:hover:bg-white/8'
+              }`}
+            >
+              <ListTree className="w-3.5 h-3.5 text-[#FF2469] shrink-0" />
+              <span>Select items</span>
+              <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                {comparedItems.length}/{allComparablePool.length}
+              </span>
+            </button>
 
             {pricedSummary.min !== null && pricedSummary.max !== null && (
               <span className="hidden md:inline-flex items-center gap-1 font-mono text-[11px] text-zinc-500 dark:text-zinc-400 pl-2 border-l border-zinc-200 dark:border-white/10 tabular-nums">
@@ -225,10 +218,11 @@ export function ComparisonView({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {compareMode === 'loop' && (
+          {/* RIGHT: Loop Scope Switcher, Sort, Filter, Reset */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {rootLoops.length > 0 && (
               <CustomSelect
-                ariaLabel="Select Loop to compare"
+                ariaLabel="Select Loop scope"
                 value={selectedRootLoopId}
                 align="right"
                 compact
@@ -238,24 +232,20 @@ export function ComparisonView({
                   label: loop.title,
                   description: loop.source || undefined,
                 }))}
-                onChange={onSelectRootLoop}
+                onChange={(loopId) => {
+                  setCompareMode('loop');
+                  onSelectRootLoop(loopId);
+                }}
               />
             )}
 
-            <button
-              type="button"
-              onClick={() => setPickerOpen((o) => !o)}
-              title="Choose items to compare"
-              aria-label="Choose items to compare"
-              aria-expanded={pickerOpen}
-              className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-                pickerOpen
-                  ? 'border-[#FF2469] text-[#E11D58] dark:text-[#FF4081] bg-rose-50/70 dark:bg-[#FF2469]/15'
-                  : 'border-zinc-200/80 dark:border-white/12 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-white/10'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-            </button>
+            <SortControlButton
+              fields={COMPARE_SORT_FIELDS}
+              state={sortState}
+              onChange={setSortState}
+              align="right"
+              compact
+            />
 
             {filterState && onChangeFilterState && (
               <NotionFilterButton
@@ -265,6 +255,48 @@ export function ComparisonView({
                 collections={collections}
                 align="right"
               />
+            )}
+
+            {searchOpen || searchQuery ? (
+              <div className="relative flex items-center">
+                <Search className="w-3 h-3 text-zinc-400 absolute left-2 pointer-events-none" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setSearchQuery('');
+                      setSearchOpen(false);
+                    }
+                  }}
+                  placeholder="Search..."
+                  aria-label="Search comparison items"
+                  className="h-7 w-28 sm:w-36 pl-6 pr-6 text-xs rounded-lg border border-zinc-200 dark:border-white/15 bg-zinc-50 dark:bg-[#0D0D12] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#FF2469]"
+                />
+                <button
+                  type="button"
+                  aria-label="Close search"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                  }}
+                  className="absolute right-1.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                title="Search compared items"
+                aria-label="Search compared items"
+                className="w-7 h-7 rounded-lg border border-zinc-200/80 dark:border-white/12 flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+              </button>
             )}
 
             <button
@@ -279,197 +311,122 @@ export function ComparisonView({
           </div>
         </div>
 
-        {/* Compact Choice Picker */}
-        {pickerOpen && (
-          <div className="pt-3 border-t border-zinc-200 dark:border-white/10 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {compareMode === 'manual' ? (
-                <div className="relative flex-1 min-w-[180px] max-w-xs">
-                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={pickerQuery}
-                    onChange={(e) => setPickerQuery(e.target.value)}
-                    placeholder="Search options..."
-                    className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-white/12 bg-zinc-50 dark:bg-[#0D0D11] text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#FF2469]/25 focus:border-[#FF2469]"
-                  />
-                  {pickerQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setPickerQuery('')}
-                      aria-label="Clear search"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-white cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <span className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500">
-                  {loopComparableItems.length} branches
-                </span>
-              )}
-
-              <div className="flex items-center gap-1">
-                {compareMode === 'manual' && (
-                  <>
-                    <button
-                      type="button"
-                      title="Pick shortlisted & selected"
-                      aria-label="Pick shortlisted and selected"
-                      onClick={() =>
-                        setSelectedIds(
-                          allComparablePool
-                            .filter(
-                              (n) =>
-                                n.decisionStatus === 'shortlisted' ||
-                                n.decisionStatus === 'selected'
-                            )
-                            .map((n) => n.id)
-                        )
-                      }
-                      className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
-                    >
-                      <BookmarkCheck className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Pick all priced options"
-                      aria-label="Pick all priced options"
-                      onClick={() =>
-                        setSelectedIds(
-                          allComparablePool
-                            .filter((n) => parseNumericPrice(n.price) !== null)
-                            .map((n) => n.id)
-                        )
-                      }
-                      className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
-                    >
-                      <IndianRupee className="w-3.5 h-3.5" />
-                    </button>
-                  </>
-                )}
-                {compareMode === 'loop' && (
+        {/* Interactive Selected Items Bar with Individual Removal Controls */}
+        {comparedItems.length > 0 && (
+          <div className="pt-2 border-t border-zinc-100 dark:border-white/8 flex items-center gap-1.5 flex-wrap">
+            {comparedItems.map((item) => {
+              const priceLabel = formatPriceDisplay(item.price, item.currency);
+              return (
+                <div
+                  key={item.id}
+                  className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md border border-zinc-200 dark:border-white/12 bg-zinc-50/80 dark:bg-[#0D0D11] text-[11px] text-zinc-800 dark:text-zinc-200 max-w-[220px]"
+                >
                   <button
                     type="button"
-                    title="Select all in Loop"
-                    aria-label="Select all in Loop"
-                    onClick={() => setSelectedIds(loopComparableItems.map((n) => n.id))}
-                    className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 cursor-pointer"
+                    onClick={() => onOpenNode(item.id)}
+                    className="truncate hover:text-[#E11D58] dark:hover:text-[#FF4081] cursor-pointer text-left"
+                    title={`Open ${item.title}`}
                   >
-                    <CheckCheck className="w-3.5 h-3.5" />
+                    {item.title}
                   </button>
-                )}
-                <button
-                  type="button"
-                  title="Clear selection"
-                  aria-label="Clear selection"
-                  onClick={() => setSelectedIds([])}
-                  className="w-7 h-7 rounded-md border border-zinc-200 dark:border-white/12 flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {compareMode === 'loop' ? (
-              <div className="flex flex-wrap gap-2">
-                {loopComparableItems.map((item) => {
-                  const checked = selectedIds.includes(item.id);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => toggleItem(item.id)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
-                        checked
-                          ? 'border-[#FF2469] bg-rose-50/80 dark:bg-[#FF2469]/15 text-zinc-900 dark:text-white font-medium'
-                          : 'border-zinc-200 dark:border-white/12 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5'
-                      }`}
-                    >
-                      <span
-                        className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
-                          checked
-                            ? 'bg-[#FF2469] border-[#FF2469] text-white'
-                            : 'border-zinc-300 dark:border-white/25'
-                        }`}
-                      >
-                        {checked && <Check className="w-2.5 h-2.5" />}
-                      </span>
-                      <span className="truncate max-w-[180px]">{item.title}</span>
-                      {formatPriceDisplay(item.price, item.currency) && (
-                        <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                          {formatPriceDisplay(item.price, item.currency)}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="max-h-60 overflow-y-auto saasto-scrollbar space-y-3 pr-1">
-                {groupedPool.map((group) => (
-                  <div key={group.rootId} className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
-                      <GitBranch className="w-3 h-3 text-[#FF2469]" />
-                      <span>{group.rootTitle}</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {group.items.map((item) => {
-                        const checked = selectedIds.includes(item.id);
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => toggleItem(item.id)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
-                              checked
-                                ? 'border-[#FF2469] bg-rose-50/80 dark:bg-[#FF2469]/15 text-zinc-900 dark:text-white font-medium'
-                                : 'border-zinc-200 dark:border-white/12 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5'
-                            }`}
-                          >
-                            <span
-                              className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
-                                checked
-                                  ? 'bg-[#FF2469] border-[#FF2469] text-white'
-                                  : 'border-zinc-300 dark:border-white/25'
-                              }`}
-                            >
-                              {checked && <Check className="w-2.5 h-2.5" />}
-                            </span>
-                            <span className="truncate max-w-[170px]">{item.title}</span>
-                            {formatPriceDisplay(item.price, item.currency) && (
-                              <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                                {formatPriceDisplay(item.price, item.currency)}
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  {priceLabel && (
+                    <span className="font-mono text-[10px] text-zinc-400 shrink-0 tabular-nums">
+                      {priceLabel}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => removeSelectedItem(item.id)}
+                    aria-label={`Remove ${item.title} from comparison`}
+                    title="Remove from comparison"
+                    className="w-4 h-4 rounded flex items-center justify-center text-zinc-400 hover:text-[#E11D58] hover:bg-rose-50 dark:hover:bg-[#FF2469]/15 transition-colors cursor-pointer shrink-0"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              );
+            })}
+            {comparedItems.length > 1 && (
+              <button
+                type="button"
+                onClick={() => handleManualSelectionChange([])}
+                className="px-1.5 py-0.5 text-[11px] text-zinc-400 hover:text-[#E11D58] dark:hover:text-[#FF4081] cursor-pointer"
+              >
+                Clear all
+              </button>
             )}
           </div>
         )}
       </div>
 
+      {/* Hierarchical Tree Popup */}
+      <NodeTreeSelectorPopup
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        nodes={allNodes}
+        collections={collections}
+        selectedIds={selectedIds}
+        onChangeSelectedIds={handleManualSelectionChange}
+        onResetToLoop={() => {
+          setCompareMode('loop');
+          setSelectedIds(loopComparableItems.map((n) => n.id));
+        }}
+      />
+
       {/* Live Recharts Price Spread Visualization */}
-      <LiveComparisonPriceChart items={comparedItems} theme={theme} />
+      <Suspense fallback={<div className="h-56 rounded-xl border border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-[#0B0B0D] animate-pulse" />}>
+        <LiveComparisonPriceChart items={comparedItems} theme={theme} />
+      </Suspense>
 
       {/* Side-by-Side Comparison Matrix */}
       {comparedItems.length === 0 ? (
-        <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
-          No options selected
+        <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl p-10 text-center space-y-2.5">
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            No options selected for comparison.
+          </p>
+          <button
+            type="button"
+            onClick={() => setPickerOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-[#FF2469] text-white text-xs font-medium hover:bg-[#E11D58] cursor-pointer"
+          >
+            <ListTree className="w-3.5 h-3.5" />
+            <span>Select items to compare</span>
+          </button>
         </div>
       ) : (
-        <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl overflow-x-auto saasto-scrollbar">
+        <div className="bg-white dark:bg-[#080808] border border-zinc-200 dark:border-white/10 rounded-xl overflow-auto max-h-[65vh] saasto-scrollbar">
           <table className="w-full text-left border-collapse min-w-[600px]">
-            <thead>
+            <thead className="sticky top-0 z-20 bg-white dark:bg-[#080808]">
               <tr className="border-b border-zinc-200 dark:border-white/10">
-                <th className="w-44 p-4 text-xs font-semibold text-zinc-500 dark:text-zinc-400 align-top">
-                  Option
+                <th
+                  style={{ width: labelColWidth, minWidth: 120, maxWidth: 320 }}
+                  className="sticky left-0 z-30 bg-white dark:bg-[#080808] p-4 text-xs font-semibold text-zinc-500 dark:text-zinc-400 align-top relative border-r border-zinc-200/60 dark:border-white/10"
+                >
+                  <span>Option</span>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Resize option column"
+                    title="Drag to resize · Double-click to reset"
+                    onDoubleClick={() => setLabelColWidth(176)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      const startX = e.clientX;
+                      const startW = labelColWidth;
+                      const onMove = (ev: MouseEvent) => {
+                        setLabelColWidth(Math.max(120, Math.min(320, startW + (ev.clientX - startX))));
+                      };
+                      const onUp = () => {
+                        document.removeEventListener('mousemove', onMove);
+                        document.removeEventListener('mouseup', onUp);
+                        document.body.style.cursor = '';
+                      };
+                      document.body.style.cursor = 'col-resize';
+                      document.addEventListener('mousemove', onMove);
+                      document.addEventListener('mouseup', onUp);
+                    }}
+                    className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[#FF2469]/50 transition-colors"
+                  />
                 </th>
                 {comparedItems.map((item) => {
                   const href = sanitizeExternalHref(item.url);
@@ -477,10 +434,10 @@ export function ComparisonView({
                   return (
                     <th
                       key={item.id}
-                      className="p-4 align-top min-w-[220px] border-l border-zinc-200 dark:border-white/10"
+                      className="p-4 align-top min-w-[220px] border-l border-zinc-200 dark:border-white/10 relative group"
                     >
                       <div className="space-y-2.5">
-                        <div className="h-28 rounded-lg overflow-hidden border border-zinc-200 dark:border-white/10">
+                        <div className="relative h-28 rounded-lg overflow-hidden border border-zinc-200 dark:border-white/10">
                           <SmartImage
                             src={item.imageUrl}
                             alt={item.title}
@@ -488,6 +445,15 @@ export function ComparisonView({
                             nodeType={item.nodeType}
                             className="w-full h-full"
                           />
+                          <button
+                            type="button"
+                            onClick={() => removeSelectedItem(item.id)}
+                            aria-label={`Remove ${item.title}`}
+                            title="Remove from comparison"
+                            className="absolute top-1.5 right-1.5 w-6 h-6 rounded-md bg-black/65 text-white hover:bg-[#FF2469] flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                         <div className="flex items-center justify-between gap-2">
                           <NodeTypeLabel nodeType={item.nodeType} />

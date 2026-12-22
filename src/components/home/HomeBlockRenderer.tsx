@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
@@ -25,12 +25,19 @@ import type {
   SpaceMember,
 } from '../../types/wishloop';
 import { formatPriceDisplay, isSafeHttpUrl } from '../../utils/urlSafety';
+import { SafeAppError } from '../../utils/safeErrors.ts';
+import { createSafeLogger, safeSerializeError } from '../../utils/safeLogger.ts';
+
+const homeBlockLogger = createSafeLogger('home-block');
 import {
-  InsightsWidgetBody,
   WIDGET_CATALOG,
   type InsightsWidgetId,
-} from '../insights/InsightsWidgetCatalog';
+} from '../insights/widgetCatalogMeta';
 import { SmartImage } from '../SmartImage';
+
+const InsightsWidgetBody = lazy(() =>
+  import('../insights/InsightsWidgetCatalog').then((m) => ({ default: m.InsightsWidgetBody }))
+);
 import { StaticCodeBlock } from '../messages/chatThemeAndCode';
 import { DecisionStatusLabel, NodeTypeLabel } from '../StatusIndicator';
 import type { ProfileTarget } from '../UserProfilePanel';
@@ -304,6 +311,12 @@ function HomeConversationBody({
     try {
       await onPostMessage(activeNode, { body: draft.trim(), messageType: 'comment' });
       setDraft('');
+    } catch (err) {
+      homeBlockLogger.warn('Failed to send quick conversation reply', {
+        operation: 'homeBlock.postMessage',
+        errorCode: err instanceof SafeAppError ? err.code : 'post_failed',
+        error: safeSerializeError(err),
+      });
     } finally {
       setSending(false);
     }
@@ -476,6 +489,12 @@ function HomeLiveChatBody({
     try {
       await onSendChannelMessage(activeChannel.id, draft.trim());
       setDraft('');
+    } catch (err) {
+      homeBlockLogger.warn('Failed to send quick channel message', {
+        operation: 'homeBlock.sendChannelMessage',
+        errorCode: err instanceof SafeAppError ? err.code : 'channel_send_failed',
+        error: safeSerializeError(err),
+      });
     } finally {
       setSending(false);
     }
@@ -1250,7 +1269,9 @@ export function HomeBlockRenderer({
           className="flex-1 min-h-0 overflow-auto saasto-scrollbar"
           style={{ padding: pad }}
         >
-          <InsightsWidgetBody id={widgetId} ctx={insightsCtx} />
+          <Suspense fallback={<div className="h-full min-h-[140px] rounded-lg bg-zinc-100/70 dark:bg-white/[0.03] animate-pulse" />}>
+            <InsightsWidgetBody id={widgetId} ctx={insightsCtx} />
+          </Suspense>
         </div>
       </div>
     );

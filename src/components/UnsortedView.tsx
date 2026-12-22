@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Filter,
   FolderInput,
   Inbox,
   LayoutGrid,
@@ -8,16 +9,31 @@ import {
   Pencil,
   Plus,
 } from 'lucide-react';
-import type { CollectionItem, LoopNode } from '../types/wishloop';
+import type { CollectionItem, DecisionStatus, LoopNode } from '../types/wishloop';
+import {
+  sortItemsWithState,
+  type SortFieldOption,
+  type SortState,
+} from '../utils/sortEngine';
 import { formatPriceDisplay } from '../utils/urlSafety';
 import { SmartImage } from './SmartImage';
 import { DecisionStatusLabel, NodeTypeLabel } from './StatusIndicator';
+import { FolderTreePickerDialog } from './ui/FolderTreePicker';
+import { SortControlButton } from './ui/SortControlButton';
+import { ViewSelectorDropdown } from './ui/ViewSelectorDropdown';
 import {
   IconButton,
   PageHeaderBar,
   SearchInput,
-  SegmentedControl,
 } from './ui/WorkspacePrimitives';
+
+const UNSORTED_VIEW_STORAGE_KEY = 'wishloop_unsorted_view_format';
+
+const UNSORTED_SORT_FIELDS: readonly SortFieldOption<'title' | 'price' | 'date'>[] = [
+  { id: 'title', label: 'Title', type: 'text' },
+  { id: 'price', label: 'Price', type: 'number' },
+  { id: 'date', label: 'Date', type: 'date' },
+];
 
 interface UnsortedViewProps {
   nodes: LoopNode[];
@@ -39,8 +55,48 @@ export function UnsortedView({
   onMoveToFolder,
 }: UnsortedViewProps) {
   const [query, setQuery] = useState('');
-  const [format, setFormat] = useState<'grid' | 'list'>('grid');
-  const [movingId, setMovingId] = useState('');
+  const [format, setFormat] = useState<'grid' | 'list'>(() => {
+    try {
+      const saved = window.localStorage.getItem(UNSORTED_VIEW_STORAGE_KEY);
+      return saved === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  const [movingNode, setMovingNode] = useState<LoopNode | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'all' | DecisionStatus>('all');
+  const filterRef = useRef<HTMLDivElement | null>(null);
+  const [sortState, setSortState] = useState<SortState<'title' | 'price' | 'date'>>({
+    field: 'title',
+    direction: 'default',
+  });
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (filterRef.current && !filterRef.current.contains(e.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFilterOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [filterOpen]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(UNSORTED_VIEW_STORAGE_KEY, format);
+    } catch {
+      // Ignore storage failures
+    }
+  }, [format]);
 
   const folders = useMemo(
     () => collections.filter((c) => c.kind !== 'page'),
@@ -53,24 +109,21 @@ export function UnsortedView({
       (n) => !n.collectionId || !colIds.has(n.collectionId)
     );
     const q = query.trim().toLowerCase();
-    if (!q) return unsorted;
-    return unsorted.filter(
-      (n) =>
+    const filtered = unsorted.filter((n) => {
+      if (statusFilter !== 'all' && n.decisionStatus !== statusFilter) return false;
+      if (!q) return true;
+      return (
         n.title.toLowerCase().includes(q) ||
         n.source.toLowerCase().includes(q) ||
         n.notes.toLowerCase().includes(q)
-    );
-  }, [nodes, collections, query]);
-
-  const handleMove = async (node: LoopNode, nextCollectionId: string) => {
-    if (!nextCollectionId) return;
-    setMovingId(node.id);
-    try {
-      await onMoveToFolder(node, nextCollectionId);
-    } finally {
-      setMovingId('');
-    }
-  };
+      );
+    });
+    return sortItemsWithState(filtered, sortState, {
+      title: { type: 'text', get: (n) => n.title },
+      price: { type: 'number', get: (n) => n.price },
+      date: { type: 'date', get: (n) => n.updatedAt || n.createdAt },
+    });
+  }, [nodes, collections, query, statusFilter, sortState]);
 
   return (
     <div className="space-y-4">
@@ -85,13 +138,69 @@ export function UnsortedView({
               placeholder="Search unsorted..."
               className="w-40 sm:w-52"
             />
-            <SegmentedControl
+            <SortControlButton
+              state={sortState}
+              fields={UNSORTED_SORT_FIELDS}
+              onChange={setSortState}
+            />
+            <div ref={filterRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setFilterOpen((v) => !v)}
+                title="Filter unsorted items"
+                aria-label="Filter unsorted items"
+                aria-expanded={filterOpen}
+                className={`relative w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
+                  filterOpen || statusFilter !== 'all'
+                    ? 'border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900'
+                    : 'border-zinc-200 dark:border-white/12 bg-white dark:bg-[#0B0B0E] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-white/8'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5" />
+                {statusFilter !== 'all' && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#FF2469]" />
+                )}
+              </button>
+              {filterOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-40 rounded-xl border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0D0D12] shadow-2xl p-1.5 z-40 space-y-0.5">
+                  {(
+                    [
+                      ['all', 'All statuses'],
+                      ['exploring', 'Exploring'],
+                      ['shortlisted', 'Shortlisted'],
+                      ['selected', 'Selected'],
+                      ['finalized', 'Finalized'],
+                      ['postponed', 'Postponed'],
+                      ['rejected', 'Rejected'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter(val);
+                        setFilterOpen(false);
+                      }}
+                      className={`w-full px-2.5 h-7 rounded-lg text-left text-xs font-medium cursor-pointer transition-colors ${
+                        statusFilter === val
+                          ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
+                          : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/8'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <ViewSelectorDropdown
               value={format}
               onChange={setFormat}
-              ariaLabel="View layout"
+              ariaLabel="Unsorted view layout"
+              size="md"
               options={[
-                { id: 'grid', title: 'Grid view', icon: LayoutGrid },
-                { id: 'list', title: 'List view', icon: List },
+                { id: 'grid', label: 'Grid', icon: LayoutGrid },
+                { id: 'list', label: 'List', icon: List },
               ]}
             />
             {canEdit && (
@@ -175,23 +284,15 @@ export function UnsortedView({
 
                 <div className="px-3.5 py-2.5 border-t border-zinc-100 dark:border-white/8 flex items-center justify-between gap-2 bg-zinc-50/50 dark:bg-[#050507]">
                   {canEdit && folders.length > 0 ? (
-                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => setMovingNode(node)}
+                      aria-label={`Move ${node.title} to folder`}
+                      className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-zinc-200 dark:border-white/12 bg-white dark:bg-[#0E0E12] text-[11px] font-medium text-zinc-700 dark:text-zinc-200 hover:border-[#FF2469]/50 hover:text-zinc-900 dark:hover:text-white transition-colors cursor-pointer"
+                    >
                       <FolderInput className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                      <select
-                        aria-label={`Move ${node.title} to folder`}
-                        value=""
-                        disabled={movingId === node.id}
-                        onChange={(e) => void handleMove(node, e.target.value)}
-                        className="min-w-0 flex-1 h-7 px-2 rounded-md border border-zinc-200 dark:border-white/12 bg-white dark:bg-[#0E0E12] text-[11px] text-zinc-700 dark:text-zinc-300 focus:outline-none focus:border-[#FF2469] cursor-pointer disabled:opacity-50"
-                      >
-                        <option value="">Move to folder…</option>
-                        {folders.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.title}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                      <span>Move to…</span>
+                    </button>
                   ) : (
                     <span className="text-[11px] text-zinc-400">Unfiled</span>
                   )}
@@ -264,20 +365,15 @@ export function UnsortedView({
                     <DecisionStatusLabel status={node.decisionStatus} />
                   </div>
                   {canEdit && folders.length > 0 && (
-                    <select
+                    <button
+                      type="button"
+                      onClick={() => setMovingNode(node)}
                       aria-label={`Move ${node.title} to folder`}
-                      value=""
-                      disabled={movingId === node.id}
-                      onChange={(e) => void handleMove(node, e.target.value)}
-                      className="w-32 h-7 px-2 rounded-md border border-zinc-200 dark:border-white/12 bg-white dark:bg-[#0E0E12] text-[11px] text-zinc-700 dark:text-zinc-300 focus:outline-none focus:border-[#FF2469] cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-zinc-200 dark:border-white/12 bg-white dark:bg-[#0E0E12] text-[11px] font-medium text-zinc-700 dark:text-zinc-200 hover:border-[#FF2469]/50 cursor-pointer"
                     >
-                      <option value="">Move…</option>
-                      {folders.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.title}
-                        </option>
-                      ))}
-                    </select>
+                      <FolderInput className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      <span>Move…</span>
+                    </button>
                   )}
                   {canEdit && onEditNode && (
                     <IconButton
@@ -296,6 +392,20 @@ export function UnsortedView({
           })}
         </div>
       )}
+
+      <FolderTreePickerDialog
+        open={Boolean(movingNode)}
+        title="Move to folder"
+        description={movingNode ? `Choose a folder for "${movingNode.title}"` : undefined}
+        confirmLabel="Move here"
+        collections={collections}
+        allowRoot={false}
+        onClose={() => setMovingNode(null)}
+        onConfirm={async (destinationFolderId) => {
+          if (!movingNode || !destinationFolderId) return;
+          await onMoveToFolder(movingNode, destinationFolderId);
+        }}
+      />
     </div>
   );
 }

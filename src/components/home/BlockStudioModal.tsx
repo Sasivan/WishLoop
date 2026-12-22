@@ -35,7 +35,7 @@ import type {
   Space,
   SpaceMember,
 } from '../../types/wishloop';
-import { WIDGET_CATALOG, type InsightsWidgetId } from '../insights/InsightsWidgetCatalog';
+import { WIDGET_CATALOG, type InsightsWidgetId } from '../insights/widgetCatalogMeta';
 import type { ProfileTarget } from '../UserProfilePanel';
 import {
   BLOCK_TYPE_ICONS,
@@ -620,7 +620,7 @@ export function BlockStudioModal({
         {/* Two-Panel Body */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           {/* LEFT PANEL: Configuration Inspector */}
-          <div className="w-full lg:w-[410px] xl:w-[430px] shrink-0 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-white/10 overflow-y-auto saasto-scrollbar p-4 space-y-5 bg-white dark:bg-[#09090C]">
+          <div className="w-full lg:w-[410px] xl:w-[430px] shrink-0 max-h-[48%] lg:max-h-none min-h-0 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-white/10 overflow-y-auto saasto-scrollbar p-4 space-y-5 bg-white dark:bg-[#09090C]">
             <input
               ref={fileInputRef}
               type="file"

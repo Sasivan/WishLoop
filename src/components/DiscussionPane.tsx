@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { uploadMediaFile } from '../services/wishloopService';
+import { toUserFacingError } from '../utils/safeErrors.ts';
 import type {
   BranchMessage,
   CollectionItem,
@@ -140,6 +141,7 @@ export function DiscussionPane({
   const [lowerTab, setLowerTab] = useState<LowerTab>('discussion');
   const [uploadingSiteMedia, setUploadingSiteMedia] = useState(false);
   const [mediaError, setMediaError] = useState('');
+  const [actionError, setActionError] = useState('');
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
@@ -150,6 +152,7 @@ export function DiscussionPane({
     setReplyTo(null);
     setLowerTab('discussion');
     setMediaError('');
+    setActionError('');
   }, [node.id]);
 
   const mediaItems = useMemo(
@@ -178,7 +181,7 @@ export function DiscussionPane({
       };
       await onUpdateNodeMedia(node.id, [...mediaItems, nextItem]);
     } catch (err) {
-      setMediaError(err instanceof Error ? err.message : 'Could not upload file.');
+      setMediaError(toUserFacingError(err, 'Could not upload file.'));
     } finally {
       setUploadingSiteMedia(false);
       if (mediaInputRef.current) mediaInputRef.current.value = '';
@@ -194,7 +197,7 @@ export function DiscussionPane({
         mediaItems.filter((m) => m.id !== itemId)
       );
     } catch (err) {
-      setMediaError(err instanceof Error ? err.message : 'Could not remove attachment.');
+      setMediaError(toUserFacingError(err, 'Could not remove attachment.'));
     }
   };
 
@@ -268,6 +271,7 @@ export function DiscussionPane({
   const submitMessage = async () => {
     if (!body.trim() || !canEdit || isLocked || posting) return;
     setPosting(true);
+    setActionError('');
     try {
       const targetMember = members.find((m) => m.uid === requestedFromId);
       await onPostMessage(node, {
@@ -281,6 +285,8 @@ export function DiscussionPane({
       setBody('');
       setReplyTo(null);
       setMessageType('comment');
+    } catch (err) {
+      setActionError(toUserFacingError(err, 'Could not send message. Please try again.'));
     } finally {
       setPosting(false);
     }
@@ -301,10 +307,13 @@ export function DiscussionPane({
   const confirmDecision = async () => {
     if (!pendingDecision) return;
     setSavingDecision(true);
+    setActionError('');
     try {
       await onDecisionChange(node, pendingDecision, decisionReason.trim());
       setPendingDecision(null);
       setDecisionReason('');
+    } catch (err) {
+      setActionError(toUserFacingError(err, 'Could not update decision status. Please try again.'));
     } finally {
       setSavingDecision(false);
     }
@@ -379,7 +388,7 @@ export function DiscussionPane({
       </div>
 
       {/* Scrollable Smart Card + 3-Tab Lower Section */}
-      <div className="flex-1 overflow-y-auto saasto-scrollbar">
+      <div className="flex-1 min-h-0 overflow-y-auto saasto-scrollbar">
         {/* Selected Node Smart Card Summary */}
         <div className="p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-col sm:flex-row gap-4">
@@ -1026,6 +1035,11 @@ export function DiscussionPane({
           onSubmit={handleSend}
           className="p-3 sm:p-4 border-t border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-[#050505] shrink-0"
         >
+          {actionError && (
+            <p className="mb-2 text-xs text-rose-600 dark:text-rose-400 font-medium">
+              {actionError}
+            </p>
+          )}
           <div className="rounded-xl border border-zinc-200 dark:border-white/15 bg-white dark:bg-[#0D0D10] focus-within:ring-2 focus-within:ring-[#FF2469]/25 focus-within:border-[#FF2469] transition-all">
             {replyTo && (
               <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-zinc-200/70 dark:border-white/10 bg-zinc-50/80 dark:bg-white/[0.03] text-xs rounded-t-xl">

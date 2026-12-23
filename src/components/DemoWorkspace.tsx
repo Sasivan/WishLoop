@@ -69,6 +69,8 @@ import {
   type PrivateShareEvent,
   type ShareablePerson,
 } from './VisibilityControl';
+import { auth, signOutUser } from '../firebase';
+import { NotificationMenu } from './ui/NotificationMenu';
 import { UserAvatar } from './ui/UserAvatar';
 import { CustomSelect } from './ui/CustomSelect';
 import { getDescendantCollectionIds } from './ui/FolderTreePicker';
@@ -123,6 +125,9 @@ const ConversationWorkspacePane = lazy(() =>
   import('./ui/ConversationWorkspacePane').then((m) => ({
     default: m.ConversationWorkspacePane,
   }))
+);
+const FeedbackModal = lazy(() =>
+  import('./FeedbackModal').then((m) => ({ default: m.FeedbackModal }))
 );
 import { WishLoopLogo } from './ui/WishLoopLogo';
 
@@ -193,6 +198,7 @@ export function DemoWorkspace({
   const [demoProfilesMap, setDemoProfilesMap] =
     useState<Record<string, DemoDirectoryProfile>>(DEMO_USER_PROFILES);
   const [profileModalTarget, setProfileModalTarget] = useState<ProfileTarget | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -248,6 +254,7 @@ export function DemoWorkspace({
   const collectionModalMounted = useLazyMounted(collectionModalOpen);
   const searchPopupMounted = useLazyMounted(searchPopupOpen);
   const profileModalMounted = useLazyMounted(Boolean(profileModalTarget));
+  const feedbackModalMounted = useLazyMounted(feedbackOpen);
 
   const activePersona = useMemo(
     () => DEMO_PERSONAS.find((p) => p.uid === personaId) || DEMO_PERSONAS[0],
@@ -1412,6 +1419,14 @@ export function DemoWorkspace({
         }}
         onCreateSpace={() => setSpaceModalOpen(true)}
         onCreateCollection={(parentId, kind) => openCreateCollectionModal(parentId || '', kind || 'folder')}
+        onOpenFeedback={() => setFeedbackOpen(true)}
+        onSignOut={
+          isSignedIn
+            ? () => {
+                void signOutUser().then(() => onExitDemo());
+              }
+            : undefined
+        }
         footerSlot={
           <div className="space-y-2.5">
             <div className="space-y-1">
@@ -1494,6 +1509,28 @@ export function DemoWorkspace({
                 <Plus className="w-4 h-4" />
               </button>
             )}
+
+            <NotificationMenu
+              userId={`demo_${activePersona.uid}`}
+              incomingFriendRequests={demoState.friendRequests.filter(
+                (r) => r.status === 'pending' && r.toUid === activePersona.uid
+              )}
+              pendingNodes={Object.values(demoState.nodesBySpace)
+                .flat()
+                .filter(
+                  (n) =>
+                    (n.pendingRequestCount || 0) > 0 ||
+                    n.needsResponseFrom === activePersona.uid ||
+                    n.needsResponseFrom === 'all'
+                )}
+              onRespondFriendRequest={handleDemoRespondFriendRequest}
+              onJumpToNode={handleJumpToNode}
+              onOpenFeedback={() => setFeedbackOpen(true)}
+              onOpenPeople={() => {
+                setFocusedShareNodeId(null);
+                setSection('share');
+              }}
+            />
 
             <button
               type="button"
@@ -2787,6 +2824,18 @@ export function DemoWorkspace({
               setSection('workspace');
               setWorkspaceView('folder');
             }}
+          />
+        </Suspense>
+      )}
+
+      {feedbackModalMounted && (
+        <Suspense fallback={null}>
+          <FeedbackModal
+            open={feedbackOpen}
+            onClose={() => setFeedbackOpen(false)}
+            user={auth.currentUser}
+            source="app"
+            onRequestSignIn={onSignIn}
           />
         </Suspense>
       )}

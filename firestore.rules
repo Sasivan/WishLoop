@@ -16,6 +16,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isFeedbackAdmin() {
+      return isVerified() && request.auth.token.email == 'sasivan177@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -523,6 +527,34 @@ service cloud.firestore {
         );
     }
 
+    function isValidFeedback(data, feedbackId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'authorEmail', 'authorPhoto',
+          'category', 'subject', 'message', 'source', 'status',
+          'adminNote', 'reviewedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'authorEmail', 'authorPhoto',
+          'category', 'subject', 'message', 'source', 'status',
+          'adminNote', 'reviewedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id == feedbackId
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorEmail is string && data.authorEmail.size() <= 254
+        && (data.authorEmail == '' || data.authorEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$'))
+        && isSafePhotoUrlRule(data.authorPhoto)
+        && (data.category == 'bug' || data.category == 'feature' || data.category == 'ui' || data.category == 'general')
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && (data.source == 'app' || data.source == 'homepage')
+        && (data.status == 'open' || data.status == 'reviewed' || data.status == 'resolved')
+        && data.adminNote is string && data.adminNote.size() <= 1000
+        && data.reviewedBy is string && data.reviewedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 0. Unique Username Registry & PII-free Search Directory
@@ -971,6 +1003,36 @@ service cloud.firestore {
           && isDirectChatParticipant(chatId)
           && existing().authorId == request.auth.uid;
       }
+    }
+
+    // 7. User Feedback (Writable by signed-in users; full inbox & actions strictly restricted to verified admin sasivan177@gmail.com)
+    match /feedback/{feedbackId} {
+      allow get: if isSignedIn() && isValidId(feedbackId)
+        && (isFeedbackAdmin() || existing().authorId == request.auth.uid);
+      allow list: if isSignedIn()
+        && (isFeedbackAdmin() || resource.data.authorId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(feedbackId)
+        && isValidFeedback(incoming(), feedbackId)
+        && incoming().authorId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().adminNote == ''
+        && incoming().reviewedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isFeedbackAdmin() && isValidId(feedbackId)
+        && isValidFeedback(incoming(), feedbackId)
+        && incoming().authorId == existing().authorId
+        && incoming().authorName == existing().authorName
+        && incoming().authorEmail == existing().authorEmail
+        && incoming().authorPhoto == existing().authorPhoto
+        && incoming().category == existing().category
+        && incoming().subject == existing().subject
+        && incoming().message == existing().message
+        && incoming().source == existing().source
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedBy', 'updatedAt']);
+      allow delete: if isFeedbackAdmin() && isValidId(feedbackId);
     }
   }
 }

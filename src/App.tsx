@@ -69,6 +69,10 @@ import {
   toggleDirectPin,
   toggleDirectReaction,
 } from './services/chatService';
+import {
+  subscribeAllFeedbackForAdmin,
+  subscribeMyFeedback,
+} from './services/feedbackService';
 import type {
   AppSection,
   BranchMessage,
@@ -78,6 +82,7 @@ import type {
   CollectionKind,
   DecisionEvent,
   DirectChat,
+  FeedbackItem,
   FriendRecord,
   FriendRequest,
   LoopNode,
@@ -94,6 +99,7 @@ import type {
   UserPublicProfile,
   WorkspaceView,
 } from './types/wishloop';
+import { isFeedbackAdmin } from './utils/feedbackAdmin';
 import {
   EMPTY_FILTER_STATE,
   evaluateFilterState,
@@ -117,9 +123,13 @@ import {
   type PrivateShareEvent,
   type ShareablePerson,
 } from './components/VisibilityControl';
+import { NotificationMenu } from './components/ui/NotificationMenu';
 import { UserAvatar } from './components/ui/UserAvatar';
 import { WishLoopLogo } from './components/ui/WishLoopLogo';
 
+const FeedbackModal = lazy(() =>
+  import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal }))
+);
 const AuthModal = lazy(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
 );
@@ -266,6 +276,12 @@ export default function App() {
   >({});
   const [myPublicProfile, setMyPublicProfile] = useState<UserPublicProfile | null>(null);
   const [profileModalTarget, setProfileModalTarget] = useState<ProfileTarget | null>(null);
+  const [myFeedback, setMyFeedback] = useState<FeedbackItem[]>([]);
+  const [adminFeedback, setAdminFeedback] = useState<FeedbackItem[]>([]);
+  const [feedbackModalState, setFeedbackModalState] = useState<{
+    open: boolean;
+    tab: 'send' | 'mine' | 'admin';
+  }>({ open: false, tab: 'send' });
 
   // Messages / Live Chat State
   const [spaceChannels, setSpaceChannels] = useState<ChatChannel[]>([]);
@@ -341,6 +357,7 @@ export default function App() {
   const joinModalMounted = useLazyMounted(joinModalOpen);
   const searchPopupMounted = useLazyMounted(searchPopupOpen);
   const profileModalMounted = useLazyMounted(Boolean(profileModalTarget));
+  const feedbackModalMounted = useLazyMounted(feedbackModalState.open);
 
   // Theme Toggle
   const toggleTheme = useCallback(() => {
@@ -388,6 +405,9 @@ export default function App() {
         setCachedCollectionsBySpace({});
         setMyPublicProfile(null);
         setProfileModalTarget(null);
+        setMyFeedback([]);
+        setAdminFeedback([]);
+        setFeedbackModalState({ open: false, tab: 'send' });
         setSpaceChannels([]);
         setDirectChats([]);
         setChatMessages([]);
@@ -404,10 +424,16 @@ export default function App() {
     const unsubFriends = subscribeUserFriends(user.uid, setFriends);
     const unsubReqs = subscribeFriendRequests(user.uid, setFriendRequests);
     const unsubDms = subscribeDirectChats(user.uid, setDirectChats);
+    const unsubMyFeedback = subscribeMyFeedback(user.uid, setMyFeedback);
+    const unsubAdminFeedback = isFeedbackAdmin(user)
+      ? subscribeAllFeedbackForAdmin(user, setAdminFeedback)
+      : () => setAdminFeedback([]);
     return () => {
       unsubFriends();
       unsubReqs();
       unsubDms();
+      unsubMyFeedback();
+      unsubAdminFeedback();
     };
   }, [authReady, user]);
 
@@ -595,6 +621,28 @@ export default function App() {
       return canAccessResolved(resolved, user.uid, isSpaceOwner, n.sharerId);
     });
   }, [rawGlobalNodes, membershipBySpaceId, cachedCollectionsBySpace, user]);
+
+  const userIsFeedbackAdmin = useMemo(() => isFeedbackAdmin(user), [user]);
+
+  const incomingFriendRequests = useMemo(() => {
+    if (!user) return [];
+    return friendRequests.filter((r) => r.status === 'pending' && r.toUid === user.uid);
+  }, [friendRequests, user]);
+
+  const pendingNotificationNodes = useMemo(() => {
+    if (!user) return [];
+    return globalNodes.filter(
+      (n) =>
+        (n.pendingRequestCount || 0) > 0 ||
+        n.needsResponseFrom === user.uid ||
+        n.needsResponseFrom === 'all'
+    );
+  }, [globalNodes, user]);
+
+  const openAdminFeedbackCount = useMemo(
+    () => (userIsFeedbackAdmin ? adminFeedback.filter((f) => f.status === 'open').length : 0),
+    [userIsFeedbackAdmin, adminFeedback]
+  );
 
   const shareablePeople = useMemo<ShareablePerson[]>(() => {
     if (!user) return [];
@@ -1197,6 +1245,16 @@ export default function App() {
           onCreateSpace={() => setSpaceModalOpen(true)}
           onJoinSpace={() => setJoinModalOpen(true)}
           onCreateCollection={(parentId, kind) => openCreateCollectionModal(parentId || '', kind || 'folder')}
+          onOpenFeedback={() =>
+            setFeedbackModalState({
+              open: true,
+              tab: userIsFeedbackAdmin ? 'admin' : 'send',
+            })
+          }
+          feedbackBadgeCount={openAdminFeedbackCount}
+          onSignOut={() => {
+            void signOutUser();
+          }}
         />
       </Suspense>
 
@@ -1255,6 +1313,22 @@ export default function App() {
                 <Plus className="w-4 h-4" />
               </button>
             )}
+
+            <NotificationMenu
+              userId={user.uid}
+              incomingFriendRequests={incomingFriendRequests}
+              pendingNodes={pendingNotificationNodes}
+              myFeedback={myFeedback}
+              adminFeedback={userIsFeedbackAdmin ? adminFeedback : []}
+              isAdmin={userIsFeedbackAdmin}
+              onRespondFriendRequest={handleRespondFriendRequest}
+              onJumpToNode={handleJumpToNode}
+              onOpenFeedback={(tab) => setFeedbackModalState({ open: true, tab })}
+              onOpenPeople={() => {
+                setFocusedShareNodeId(null);
+                setSection('share');
+              }}
+            />
 
             <button
               type="button"
@@ -1996,7 +2070,11 @@ export default function App() {
             editingNode={shareModalState.editingNode}
             collections={collections}
             members={members}
-            defaultCollectionId={selectedCollectionId === 'all' ? '' : selectedCollectionId}
+            defaultCollectionId={
+              selectedCollectionId !== 'all' && collections.some((c) => c.id === selectedCollectionId)
+                ? selectedCollectionId
+                : ''
+            }
             onClose={() =>
               setShareModalState((prev) => ({ ...prev, open: false }))
             }
@@ -2005,10 +2083,27 @@ export default function App() {
               if (shareModalState.mode === 'edit' && shareModalState.editingNode) {
                 await updateNodeDetails(activeSpaceId, shareModalState.editingNode.id, payload);
               } else {
+                const targetCol = payload.collectionId
+                  ? collections.find((c) => c.id === payload.collectionId)
+                  : undefined;
+                const inheritedVisibility =
+                  shareModalState.parentNode?.visibility ||
+                  targetCol?.visibility ||
+                  activeSpace?.visibility ||
+                  'private';
+                const inheritedSharedWith =
+                  inheritedVisibility === 'shared'
+                    ? shareModalState.parentNode?.sharedWithUids ||
+                      targetCol?.sharedWithUids ||
+                      activeSpace?.sharedWithUids ||
+                      []
+                    : [];
                 const createdId = await createLoopNode(activeSpaceId, user, {
                   ...payload,
                   nodeType: shareModalState.nodeType,
                   parentNode: shareModalState.parentNode,
+                  visibility: inheritedVisibility,
+                  sharedWithUids: inheritedSharedWith,
                 });
                 setSelectedNodeId(createdId);
               }
@@ -2168,6 +2263,26 @@ export default function App() {
               setSection('workspace');
               setWorkspaceView('folder');
             }}
+          />
+        </Suspense>
+      )}
+
+      {feedbackModalMounted && (
+        <Suspense fallback={null}>
+          <FeedbackModal
+            open={feedbackModalState.open}
+            onClose={() => setFeedbackModalState((prev) => ({ ...prev, open: false }))}
+            user={user}
+            source="app"
+            authorNameOverride={myPublicProfile?.displayName || user.displayName || undefined}
+            authorPhotoOverride={
+              myPublicProfile?.photoUrl !== undefined
+                ? myPublicProfile.photoUrl
+                : user.photoURL || undefined
+            }
+            initialTab={feedbackModalState.tab}
+            myFeedback={myFeedback}
+            adminFeedback={userIsFeedbackAdmin ? adminFeedback : []}
           />
         </Suspense>
       )}

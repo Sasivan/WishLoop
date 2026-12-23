@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
-  Code2,
   Copy,
   FileText,
   FolderOpen,
@@ -49,9 +48,9 @@ import {
   resolveSurfaceInk,
   type SurfaceInkTokens,
 } from '../ui/WorkspacePrimitives';
+import { MarkdownNoteBlock } from './MarkdownNoteBlock';
 import {
   BLOCK_TYPE_META,
-  CODE_LANGUAGES,
   CODE_THEMES,
   SAFE_IMAGE_DATA_URL,
   SAFE_VIDEO_DATA_URL,
@@ -86,64 +85,6 @@ function formatShortTime(ts?: { toDate?: () => Date } | null): string {
   }
 }
 
-/**
- * Lightweight, safe React-element syntax highlighter (zero dangerouslySetInnerHTML).
- */
-function CodeLineTokens({
-  line,
-  palette,
-}: {
-  line: string;
-  palette: (typeof CODE_THEMES)[keyof typeof CODE_THEMES];
-}) {
-  const trimmed = line.trimStart();
-  if (
-    trimmed.startsWith('//') ||
-    trimmed.startsWith('# ') ||
-    trimmed.startsWith('-- ') ||
-    trimmed.startsWith('/*')
-  ) {
-    return <span style={{ color: palette.comment }}>{line || ' '}</span>;
-  }
-
-  const parts = line.split(
-    /("(?:\\.|[^"])*"|'(?:\\.|[^'])*'|`(?:\\.|[^`])*`|\b(?:const|let|var|export|import|from|return|function|async|await|type|interface|if|else|for|while|switch|case|default|true|false|null|undefined|SELECT|FROM|WHERE|INSERT|UPDATE|CREATE|def|class|try|catch)\b|\b\d+(?:\.\d+)?\b)/g
-  );
-
-  return (
-    <>
-      {parts.map((part, idx) => {
-        if (!part) return null;
-        if (/^["'`]/.test(part)) {
-          return (
-            <span key={idx} style={{ color: palette.string }}>
-              {part}
-            </span>
-          );
-        }
-        if (/^\d+(?:\.\d+)?$/.test(part)) {
-          return (
-            <span key={idx} style={{ color: palette.number }}>
-              {part}
-            </span>
-          );
-        }
-        if (
-          /^(?:const|let|var|export|import|from|return|function|async|await|type|interface|if|else|for|while|switch|case|default|true|false|null|undefined|SELECT|FROM|WHERE|INSERT|UPDATE|CREATE|def|class|try|catch)$/.test(
-            part
-          )
-        ) {
-          return (
-            <span key={idx} style={{ color: palette.keyword, fontWeight: 500 }}>
-              {part}
-            </span>
-          );
-        }
-        return <span key={idx}>{part}</span>;
-      })}
-    </>
-  );
-}
 
 function getCardTransformCss(block: HomeBlock): string | undefined {
   const s = block.style || {};
@@ -771,9 +712,9 @@ export function HomeBlockRenderer({
         cta: 'Upload media',
       },
       code: {
-        title: block.title || 'Add a code snippet',
-        desc: 'Save static, read-only formatted snippets or JSON specs.',
-        cta: 'Add snippet',
+        title: block.title || 'Add a Markdown note',
+        desc: 'Write Notion & Obsidian-style Markdown with headings, checklists, and tables.',
+        cta: 'Write Markdown',
       },
       item: {
         title: block.title || 'Pin a folder, page, or link',
@@ -1278,146 +1219,15 @@ export function HomeBlockRenderer({
   }
 
   if (block.type === 'code') {
-    const palette = CODE_THEMES[s.codeTheme || 'obsidian'] || CODE_THEMES.obsidian;
-    const showHeader = s.showHeader !== false;
-    const showLineNumbers = s.showLineNumbers !== false;
-    const showCopy = s.showCopyButton !== false;
-    const showLanguage = s.showLanguage !== false;
-    const wordWrap = Boolean(s.wordWrap);
-    const fontSize = s.fontSize ?? 12;
-    const lineHeight = s.lineHeight ?? 1.55;
-    const lines = (block.content || '').split('\n');
-
     return (
-      <div
-        className="h-full flex flex-col min-h-0 overflow-hidden"
-        style={{
-          backgroundColor: palette.bg,
-          color: palette.text,
-          borderRadius: Math.max(0, (s.borderRadius ?? 12) - 1),
-        }}
-      >
-        {showHeader && (
-          <div
-            className="px-3 py-2 flex items-center justify-between gap-2 shrink-0"
-            style={{
-              backgroundColor: palette.headerBg,
-              borderBottom: `1px solid ${palette.border}`,
-            }}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <Code2 className="w-3.5 h-3.5 shrink-0" style={{ color: palette.muted }} />
-              {interactive ? (
-                <input
-                  type="text"
-                  value={block.title || ''}
-                  onChange={(e) => onUpdateBlock!(block.id, { title: e.target.value })}
-                  placeholder="Snippet title"
-                  aria-label="Code block title"
-                  style={{ color: palette.text }}
-                  className="min-w-0 w-36 text-xs font-medium bg-transparent focus:outline-none truncate"
-                />
-              ) : (
-                <span className="text-xs font-medium truncate" style={{ color: palette.text }}>
-                  {block.title || 'Code'}
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {showLanguage &&
-                (interactive ? (
-                  <select
-                    value={block.language || 'json'}
-                    onChange={(e) => onUpdateBlock!(block.id, { language: e.target.value })}
-                    aria-label="Code language"
-                    style={{
-                      color: palette.muted,
-                      backgroundColor: 'rgba(128,128,128,0.14)',
-                    }}
-                    className="font-mono text-[10px] rounded px-1.5 py-0.5 focus:outline-none cursor-pointer"
-                  >
-                    {CODE_LANGUAGES.map((lang) => (
-                      <option key={lang} value={lang} className="bg-zinc-900 text-white">
-                        {lang}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="font-mono text-[10px]" style={{ color: palette.muted }}>
-                    {block.language || 'code'}
-                  </span>
-                ))}
-              {showCopy && onCopyCode && !isPreview && (
-                <button
-                  type="button"
-                  onClick={() => onCopyCode(block)}
-                  title="Copy code"
-                  aria-label="Copy code"
-                  style={{ color: palette.muted }}
-                  className="w-6 h-6 rounded flex items-center justify-center hover:bg-white/10 cursor-pointer"
-                >
-                  {copiedId === block.id ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {interactive ? (
-          <textarea
-            value={block.content || ''}
-            onChange={(e) => onUpdateBlock!(block.id, { content: e.target.value })}
-            spellCheck={false}
-            aria-label="Code content"
-            style={{
-              backgroundColor: palette.bg,
-              color: palette.text,
-              fontSize,
-              lineHeight,
-              whiteSpace: wordWrap ? 'pre-wrap' : 'pre',
-            }}
-            className="flex-1 min-h-0 w-full resize-none p-3.5 font-mono focus:outline-none saasto-scrollbar"
-          />
-        ) : (
-          <pre
-            style={{
-              backgroundColor: palette.bg,
-              color: palette.text,
-              fontSize,
-              lineHeight,
-              whiteSpace: wordWrap ? 'pre-wrap' : 'pre',
-              wordBreak: wordWrap ? 'break-word' : 'normal',
-            }}
-            className="flex-1 min-h-0 overflow-auto p-3.5 font-mono saasto-scrollbar"
-          >
-            <code>
-              {lines.map((line, i) => (
-                <div key={i} className="flex">
-                  {showLineNumbers && (
-                    <span
-                      className="select-none pr-3 text-right shrink-0 tabular-nums"
-                      style={{
-                        color: palette.lineNum,
-                        minWidth: lines.length >= 10 ? 28 : 20,
-                      }}
-                    >
-                      {i + 1}
-                    </span>
-                  )}
-                  <span className="flex-1 min-w-0">
-                    <CodeLineTokens line={line} palette={palette} />
-                  </span>
-                </div>
-              ))}
-            </code>
-          </pre>
-        )}
-      </div>
+      <MarkdownNoteBlock
+        block={block}
+        interactive={interactive}
+        isPreview={isPreview}
+        copiedId={copiedId}
+        onUpdateBlock={onUpdateBlock}
+        onCopyCode={onCopyCode}
+      />
     );
   }
 

@@ -307,13 +307,15 @@ export function ShareLinkModal({
           specs[row.key.trim()] = row.value.trim();
         }
       }
+      const cleanUrl = extractFirstHttpUrl(url);
+      const safeImage = imageUrl.trim();
       await onSubmit({
         title: title.trim(),
-        url: extractFirstHttpUrl(url),
-        source: source.trim() || extractDomain(extractFirstHttpUrl(url)),
-        imageUrl: imageUrl.trim(),
-        price: price.trim(),
-        currency: price.trim() ? currency.trim().toUpperCase() || 'INR' : '',
+        url: cleanUrl.length <= 1000 ? cleanUrl : '',
+        source: (source.trim() || extractDomain(cleanUrl)).slice(0, 120),
+        imageUrl: safeImage.length <= 1000 ? safeImage : '',
+        price: price.trim().slice(0, 40),
+        currency: price.trim() ? (currency.trim().toUpperCase() || 'INR').slice(0, 12) : '',
         notes: notes.trim(),
         specs,
         collectionId,
@@ -331,8 +333,9 @@ export function ShareLinkModal({
   const handlePrimarySubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      if (url.trim() && url.trim() !== lastFetchedRef.current) {
-        await runExtract(url);
+      const candidate = extractFirstHttpUrl(url);
+      if (candidate && /^https?:\/\/[^/\s]+\.[^/\s]+/i.test(candidate) && candidate !== lastFetchedRef.current) {
+        await runExtract(candidate);
         return;
       }
       setError('Please paste a link or enter a title.');
@@ -382,6 +385,7 @@ export function ShareLinkModal({
 
         {/* Single-Stage Quick Access Link Form */}
         <form
+          noValidate
           onSubmit={handlePrimarySubmit}
           className="p-5 space-y-4 max-h-[82vh] overflow-y-auto saasto-scrollbar"
         >
@@ -395,7 +399,13 @@ export function ShareLinkModal({
                   autoFocus={mode === 'create'}
                   value={url}
                   onPaste={handlePasteUrl}
-                  onChange={(e) => setUrl(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setUrl(nextVal);
+                    if (!nextVal.trim()) {
+                      lastFetchedRef.current = '';
+                    }
+                  }}
                   placeholder="Paste any product or web link..."
                   aria-label="Website link URL"
                   className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-zinc-200 dark:border-white/15 bg-zinc-50 dark:bg-[#0D0D11] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-[#FF2469]/25 focus:border-[#FF2469]"

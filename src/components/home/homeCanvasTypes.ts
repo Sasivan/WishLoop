@@ -172,9 +172,9 @@ export const BLOCK_TYPE_META: Record<
     defaultH: 204,
   },
   code: {
-    label: 'Code snippet',
-    shortLabel: 'Code',
-    description: 'Themes, line numbers, 12 languages',
+    label: 'Markdown note',
+    shortLabel: 'Markdown',
+    description: 'Headings, checklists, tables & notes like Notion/Obsidian',
     group: 'content',
     defaultW: 444,
     defaultH: 264,

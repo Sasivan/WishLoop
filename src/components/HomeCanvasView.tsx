@@ -81,8 +81,7 @@ import {
   type HomeBlockType,
   type LayerMoveDirection,
 } from './home/homeCanvasTypes';
-import heroWorkspaceImg from '../assets/images/home_canvas_workspace_1797687285502.jpg';
-import detailFlatlayImg from '../assets/images/home_canvas_detail_1797687285538.jpg';
+import { DEMO_IMAGES } from '../data/demoImages';
 
 interface HomeCanvasViewProps {
   space: Space;
@@ -171,7 +170,7 @@ function createEmptyStarterCards(space: Space): HomeBlock[] {
       x: 0,
       y: 252,
       w: 324,
-      h: 204,
+      h: 252,
       z: 3,
       tone: 'plain',
       emptySlot: true,
@@ -186,11 +185,11 @@ function createEmptyStarterCards(space: Space): HomeBlock[] {
       x: 348,
       y: 252,
       w: 336,
-      h: 204,
+      h: 252,
       z: 4,
       tone: 'plain',
-      emptySlot: true,
-      title: 'Insight visual',
+      emptySlot: false,
+      title: 'Decision Funnel',
       widgetId: 'pipeline',
       style: createDefaultStyle('insight'),
     },
@@ -200,12 +199,12 @@ function createEmptyStarterCards(space: Space): HomeBlock[] {
       x: 708,
       y: 252,
       w: 324,
-      h: 204,
+      h: 252,
       z: 5,
       tone: 'plain',
       emptySlot: true,
-      title: 'snippet.ts',
-      language: 'ts',
+      title: 'Notes.md',
+      language: 'md',
       content: '',
       style: createDefaultStyle('code'),
     },
@@ -213,7 +212,7 @@ function createEmptyStarterCards(space: Space): HomeBlock[] {
       id: 'slot_live_chat',
       type: 'live_chat',
       x: 0,
-      y: 480,
+      y: 528,
       w: 1032,
       h: 216,
       z: 6,
@@ -230,31 +229,28 @@ function createStarterBlocks(
   space: Space,
   collections: CollectionItem[],
   nodes: LoopNode[],
-  members: SpaceMember[]
+  members: SpaceMember[],
+  isDemo = true
 ): HomeBlock[] {
   const firstNode = nodes[0];
   const folderCount = collections.filter((c) => c.kind !== 'page').length;
   const pageCount = collections.filter((c) => c.kind === 'page').length;
   const heroImage =
-    nodes.find((n) => isSafeHttpUrl(n.imageUrl))?.imageUrl || heroWorkspaceImg;
+    nodes.find((n) => isSafeHttpUrl(n.imageUrl))?.imageUrl || (isDemo ? DEMO_IMAGES.heroWorkspace : '');
   const detailImage =
     nodes.find((n) => isSafeHttpUrl(n.imageUrl) && n.imageUrl !== heroImage)?.imageUrl ||
-    detailFlatlayImg;
+    (isDemo ? DEMO_IMAGES.detailFlatlay : '');
 
-  const sampleSpecPayload = {
-    space: space.name,
-    visibility: space.visibility,
-    folders: folderCount,
-    pages: pageCount,
-    items: nodes.length,
-    featured: firstNode
-      ? {
-          title: firstNode.title,
-          status: firstNode.decisionStatus,
-          price: firstNode.price || null,
-        }
-      : null,
-  };
+  const starterMarkdown = [
+    `## ${space.name}`,
+    '',
+    `- **Folders:** ${folderCount} · **Items:** ${nodes.length}`,
+    `- [ ] Review shortlisted options`,
+    `- [x] Keep threads grouped per link`,
+    firstNode ? `\n> Featured: **${firstNode.title}**` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   return [
     {
@@ -269,7 +265,9 @@ function createStarterBlocks(
       title: space.name,
       content:
         space.description ||
-        'Organize descriptions, code snippets, multi-format visuals, stickers, emojis, live Insights charts, embedded Space items, and compact conversations anywhere on this board.',
+        (isDemo
+          ? 'Organize descriptions, Markdown notes, multi-format visuals, stickers, emojis, live Insights charts, embedded Space items, and compact conversations anywhere on this board.'
+          : ''),
       caption: `${folderCount} folders · ${nodes.length} items · ${members.length} members`,
       style: createDefaultStyle('text'),
     },
@@ -282,10 +280,11 @@ function createStarterBlocks(
       h: 324,
       z: 2,
       tone: 'plain',
+      emptySlot: !heroImage,
       title: 'Workspace Visual',
       imageUrl: heroImage,
       mediaKind: 'image',
-      caption: 'Drop PNG, JPG, WebP, GIF, SVG, AVIF, BMP, or MP4/WebM files anytime.',
+      caption: isDemo ? 'Drop PNG, JPG, WebP, GIF, SVG, AVIF, BMP, or MP4/WebM files anytime.' : '',
       imageFit: 'cover',
       style: createDefaultStyle('visual'),
     },
@@ -325,10 +324,11 @@ function createStarterBlocks(
       h: 228,
       z: 5,
       tone: 'plain',
+      emptySlot: !detailImage,
       title: 'Reference Detail',
       imageUrl: detailImage,
       mediaKind: 'image',
-      caption: 'Dimensions & finish references',
+      caption: isDemo ? 'Dimensions & finish references' : '',
       imageFit: 'cover',
       style: createDefaultStyle('visual'),
     },
@@ -354,9 +354,10 @@ function createStarterBlocks(
       h: 168,
       z: 7,
       tone: 'plain',
-      title: 'Space Spec',
-      language: 'json',
-      content: JSON.stringify(sampleSpecPayload, null, 2),
+      emptySlot: !isDemo,
+      title: 'Space Notes.md',
+      language: 'md',
+      content: isDemo ? starterMarkdown : '',
       style: createDefaultStyle('code'),
     },
   ];
@@ -429,9 +430,9 @@ function buildQuickStarterBlock(
     block.title = 'Untitled note';
     block.content = 'Write your description, overview, or design brief here.';
   } else if (type === 'code') {
-    block.title = 'snippet.ts';
-    block.language = 'ts';
-    block.content = `export const brief = {\n  space: "${space.name}",\n  notes: "Keep snippets or config here",\n};`;
+    block.title = 'Notes.md';
+    block.language = 'md';
+    block.content = `## ${space.name}\n\n- [ ] Add ideas & links\n- [ ] Track final decisions\n\n> Write **Markdown** like Notion or Obsidian.`;
   } else if (type === 'emoji') {
     block.title = 'Mood';
     block.emoji = '🎯';
@@ -555,15 +556,24 @@ export function HomeCanvasView({
   onSendChannelMessage,
   onOpenMessages,
 }: HomeCanvasViewProps) {
-  const isBlankWorkspace = !isDemo && nodes.length === 0 && collections.length === 0;
+  const isBlankWorkspace = !isDemo && nodes.length === 0;
   const resolveInitialBlocks = useCallback(
     (s: Space, cols: CollectionItem[], ns: LoopNode[], mems: SpaceMember[], demoFlag: boolean) => {
       const saved = loadBlocksFromStorage(s.id);
-      if (saved) return saved;
-      if (!demoFlag && ns.length === 0 && cols.length === 0) {
+      if (saved) {
+        if (!demoFlag) {
+          return saved.map((b) =>
+            b.id === 'slot_insight' && b.type === 'insight' && b.emptySlot
+              ? { ...b, emptySlot: false, title: 'Decision Funnel', widgetId: b.widgetId || 'pipeline' }
+              : b
+          );
+        }
+        return saved;
+      }
+      if (!demoFlag && ns.length === 0) {
         return createEmptyStarterCards(s);
       }
-      return createStarterBlocks(s, cols, ns, mems);
+      return createStarterBlocks(s, cols, ns, mems, demoFlag);
     },
     []
   );
@@ -1096,7 +1106,7 @@ export function HomeCanvasView({
     commitBlocks(() =>
       isBlankWorkspace
         ? createEmptyStarterCards(space)
-        : createStarterBlocks(space, collections, nodes, members)
+        : createStarterBlocks(space, collections, nodes, members, isDemo)
     );
     setSelectedId(null);
     setUploadError('');
@@ -1132,13 +1142,11 @@ export function HomeCanvasView({
       const isVideo =
         file.type.startsWith('video/') || ['mp4', 'webm', 'ogg', 'mov'].includes(ext);
       const isTextOrCode =
-        file.type.startsWith('text/') ||
-        file.type === 'application/json' ||
-        Boolean(EXT_TO_LANG[ext]);
+        file.type.startsWith('text/') || ['md', 'markdown', 'txt'].includes(ext);
 
       if (!isImage && !isVideo && !isTextOrCode) {
         setUploadError(
-          `Unsupported file format: ${file.name}. Use images (PNG/JPG/WebP/GIF/SVG/AVIF/BMP/ICO), videos (MP4/WebM), or code/text files.`
+          `Unsupported file format: ${file.name}. Use images (PNG/JPG/WebP/GIF/SVG/AVIF/BMP/ICO), videos (MP4/WebM), or Markdown (.md/.txt) files.`
         );
         continue;
       }
@@ -1171,7 +1179,7 @@ export function HomeCanvasView({
               z: maxZ + currentIdx + 1,
               tone: 'plain',
               title: file.name,
-              language: EXT_TO_LANG[ext] || 'md',
+              language: 'md',
               content: text.slice(0, 40_000),
               style: createDefaultStyle('code'),
             },

@@ -339,3 +339,25 @@ export interface DirectChat {
   updatedAt: Timestamp | null;
 }
 
+export type FeedbackCategory = 'bug' | 'feature' | 'ui' | 'general';
+export type FeedbackStatus = 'open' | 'reviewed' | 'resolved';
+export type FeedbackSource = 'app' | 'homepage';
+
+export interface FeedbackItem {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorEmail: string;
+  authorPhoto: string;
+  category: FeedbackCategory;
+  subject: string;
+  message: string;
+  source: FeedbackSource;
+  status: FeedbackStatus;
+  adminNote: string;
+  reviewedBy: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+

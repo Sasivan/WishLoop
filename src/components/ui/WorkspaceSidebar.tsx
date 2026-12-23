@@ -12,7 +12,9 @@ import {
   Home,
   Inbox,
   Lock,
+  LogOut,
   MessageSquare,
+  MessageSquarePlus,
   MessagesSquare,
   PanelLeftClose,
   PanelLeftOpen,
@@ -62,6 +64,10 @@ interface WorkspaceSidebarProps {
   onCreateSpace: () => void;
   onJoinSpace?: () => void;
   onCreateCollection: (parentId?: string, defaultKind?: CollectionKind) => void;
+  onOpenFeedback?: () => void;
+  feedbackBadgeCount?: number;
+  onSignOut?: () => void;
+  signOutLabel?: string;
   footerSlot?: ReactNode;
 }
 
@@ -107,6 +113,10 @@ export function WorkspaceSidebar({
   onCreateSpace,
   onJoinSpace,
   onCreateCollection,
+  onOpenFeedback,
+  feedbackBadgeCount = 0,
+  onSignOut,
+  signOutLabel = 'Sign out',
   footerSlot,
 }: WorkspaceSidebarProps) {
   const resizingRef = useRef(false);
@@ -610,9 +620,48 @@ export function WorkspaceSidebar({
         </div>
       </div>
 
-      {/* Footer Slot (rendered only when populated) */}
-      {footerSlot ? (
-        <div className="p-3 border-t border-zinc-200 dark:border-white/10 shrink-0">{footerSlot}</div>
+      {/* Footer Slot + Bottom Account Actions (Feedback & Sign out) */}
+      {(footerSlot || onOpenFeedback || onSignOut) ? (
+        <div className="p-3 border-t border-zinc-200 dark:border-white/10 shrink-0 space-y-2">
+          {footerSlot}
+          {(onOpenFeedback || onSignOut) && (
+            <div className="space-y-0.5">
+              {onOpenFeedback && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenFeedback();
+                    onCloseMobile();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-xs font-medium rounded-lg text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100/80 dark:hover:bg-white/5 hover:text-zinc-900 dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5 min-w-0">
+                    <MessageSquarePlus className="w-4 h-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                    <span className="truncate">Feedback</span>
+                  </span>
+                  {feedbackBadgeCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#FF2469] text-white text-[10px] font-mono leading-none tabular-nums">
+                      {feedbackBadgeCount > 99 ? '99+' : feedbackBadgeCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              {onSignOut && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSignOut();
+                    onCloseMobile();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-lg text-zinc-600 dark:text-zinc-400 hover:bg-rose-50 hover:text-[#E11D58] dark:hover:bg-[#FF2469]/12 dark:hover:text-[#FF4081] transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{signOutLabel}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       ) : null}
     </div>
   );
@@ -750,6 +799,36 @@ export function WorkspaceSidebar({
                 <Plus className="w-4 h-4" />
               </button>
             </nav>
+
+            {(onOpenFeedback || onSignOut) && (
+              <div className="w-full flex flex-col items-center gap-1 pt-2 border-t border-zinc-200/80 dark:border-white/10 shrink-0">
+                {onOpenFeedback && (
+                  <button
+                    type="button"
+                    onClick={onOpenFeedback}
+                    title={feedbackBadgeCount > 0 ? `Feedback (${feedbackBadgeCount})` : 'Feedback'}
+                    aria-label="Feedback"
+                    className="relative w-10 h-10 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    <MessageSquarePlus className="w-4 h-4" />
+                    {feedbackBadgeCount > 0 && (
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#FF2469]" />
+                    )}
+                  </button>
+                )}
+                {onSignOut && (
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    title={signOutLabel}
+                    aria-label={signOutLabel}
+                    className="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-[#E11D58] hover:bg-rose-50 dark:hover:text-[#FF4081] dark:hover:bg-[#FF2469]/12 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <div style={{ width }} className="h-full flex flex-col shrink-0">

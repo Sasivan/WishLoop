@@ -53,11 +53,9 @@ import {
   ACCEPTED_IMPORT_ATTR,
   BLOCK_TYPE_META,
   BLOCK_TYPE_ORDER,
-  CODE_LANGUAGES,
   CODE_THEMES,
   COLOR_SWATCHES,
   EMOJI_CATEGORIES,
-  EXT_TO_LANG,
   FONT_FAMILIES,
   IMAGE_FILTER_PRESETS,
   MAX_LOCAL_MEDIA_BYTES,
@@ -145,9 +143,9 @@ function createDraftBlock(
       'Capture decisions, descriptions, key links, or context right on your Home canvas. Customize font, color, spacing, and surface to match your space.';
     base.caption = `${space.name} · Overview`;
   } else if (type === 'code') {
-    base.title = 'spaceConfig.ts';
-    base.language = 'ts';
-    base.content = `// Space configuration snippet\nexport const workspace = {\n  name: "${space.name}",\n  visibility: "${space.visibility}",\n  items: ${nodes.length},\n  folders: ${collections.filter((c) => c.kind !== 'page').length},\n};`;
+    base.title = 'Space Notes.md';
+    base.language = 'md';
+    base.content = `## ${space.name}\n\n- [ ] Capture shortlist links\n- [x] Compare options side-by-side\n\n> Visibility: **${space.visibility}** · ${nodes.length} items · ${collections.filter((c) => c.kind !== 'page').length} folders`;
   } else if (type === 'emoji') {
     base.title = 'Mood';
     base.emoji = '🎯';
@@ -411,17 +409,15 @@ export function BlockStudioModal({
         );
       const isVideo =
         file.type.startsWith('video/') || ['mp4', 'webm', 'ogg', 'mov'].includes(ext);
-      const isCode =
-        file.type.startsWith('text/') ||
-        file.type === 'application/json' ||
-        Boolean(EXT_TO_LANG[ext]);
+      const isMarkdown =
+        file.type.startsWith('text/') || ['md', 'markdown', 'txt'].includes(ext);
 
-      if (!isImage && !isVideo && !isCode) {
-        setUploadError(`Unsupported format: ${file.name}`);
+      if (!isImage && !isVideo && !isMarkdown) {
+        setUploadError(`Unsupported format: ${file.name}. Use images, videos, or Markdown (.md/.txt) files.`);
         continue;
       }
 
-      if (isCode && !isImage && !isVideo) {
+      if (isMarkdown && !isImage && !isVideo) {
         const reader = new FileReader();
         reader.onload = () => {
           const text = typeof reader.result === 'string' ? reader.result : '';
@@ -429,7 +425,7 @@ export function BlockStudioModal({
             ...prev,
             type: 'code',
             title: file.name,
-            language: EXT_TO_LANG[ext] || 'md',
+            language: 'md',
             content: text.slice(0, 40_000),
             style: { ...createDefaultStyle('code'), ...(prev.type === 'code' ? prev.style : {}) },
           }));
@@ -857,42 +853,26 @@ export function BlockStudioModal({
               </>
             )}
 
-            {/* CODE CONFIG */}
+            {/* MARKDOWN CONFIG */}
             {draft.type === 'code' && (
               <>
                 <div className="space-y-3">
-                  <SectionTitle>Snippet</SectionTitle>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <FieldLabel>Title / filename</FieldLabel>
-                      <input
-                        type="text"
-                        value={draft.title || ''}
-                        onChange={(e) => patchDraft({ title: e.target.value })}
-                        placeholder="snippet.ts"
-                        className="w-full h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-white/12 bg-zinc-50 dark:bg-[#111116] text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-[#FF2469]"
-                      />
-                    </div>
-                    <div>
-                      <FieldLabel>Language</FieldLabel>
-                      <select
-                        value={draft.language || 'ts'}
-                        onChange={(e) => patchDraft({ language: e.target.value })}
-                        className="w-full h-8 px-2 rounded-lg border border-zinc-200 dark:border-white/12 bg-zinc-50 dark:bg-[#111116] text-xs font-mono text-zinc-900 dark:text-white focus:outline-none focus:border-[#FF2469]"
-                      >
-                        {CODE_LANGUAGES.map((lang) => (
-                          <option key={lang} value={lang}>
-                            {lang}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  <SectionTitle>Markdown Note</SectionTitle>
+                  <div>
+                    <FieldLabel>Note title</FieldLabel>
+                    <input
+                      type="text"
+                      value={draft.title || ''}
+                      onChange={(e) => patchDraft({ title: e.target.value, language: 'md' })}
+                      placeholder="Notes.md"
+                      className="w-full h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-white/12 bg-zinc-50 dark:bg-[#111116] text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-[#FF2469]"
+                    />
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
-                        Code
+                        Markdown content (headings, checklists, tables, quotes)
                       </span>
                       <button
                         type="button"
@@ -900,21 +880,25 @@ export function BlockStudioModal({
                         className="text-[11px] font-medium text-[#E11D58] dark:text-[#FF5C8D] hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Upload className="w-3 h-3" />
-                        Load file
+                        Load .md
                       </button>
                     </div>
                     <textarea
                       value={draft.content || ''}
-                      onChange={(e) => patchDraft({ content: e.target.value })}
-                      rows={6}
-                      spellCheck={false}
+                      onChange={(e) => patchDraft({ content: e.target.value, language: 'md' })}
+                      rows={8}
+                      spellCheck
+                      placeholder={'## Notes\n\n- [ ] Task item\n- [x] Done item\n\n> Quick quote or callout'}
                       className="w-full p-2.5 rounded-lg border border-zinc-200 dark:border-white/12 bg-zinc-950 text-zinc-100 font-mono text-xs focus:outline-none focus:border-[#FF2469] resize-y"
                     />
+                    <p className="mt-1 text-[10px] text-zinc-400">
+                      Only Markdown is supported here — styled like Notion &amp; Obsidian with live preview in the canvas.
+                    </p>
                   </div>
                 </div>
 
                 <div className="pt-4 border-t border-zinc-100 dark:border-white/8 space-y-3">
-                  <SectionTitle>Theme &amp; Editor</SectionTitle>
+                  <SectionTitle>Theme &amp; Typography</SectionTitle>
                   <div className="flex flex-wrap gap-1.5">
                     {(Object.keys(CODE_THEMES) as CodeThemeOption[]).map((themeKey) => (
                       <ToggleChip
@@ -933,26 +917,26 @@ export function BlockStudioModal({
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <FieldLabel right={`${s.fontSize ?? 12}px`}>Font size</FieldLabel>
+                      <FieldLabel right={`${s.fontSize ?? 13}px`}>Font size</FieldLabel>
                       <input
                         type="range"
-                        min={10}
+                        min={11}
                         max={20}
-                        value={s.fontSize ?? 12}
+                        value={s.fontSize ?? 13}
                         onChange={(e) => patchStyle({ fontSize: Number(e.target.value) })}
                         className="w-full accent-[#FF2469]"
                       />
                     </div>
                     <div>
-                      <FieldLabel right={`${(s.lineHeight ?? 1.55).toFixed(2)}`}>
+                      <FieldLabel right={`${(s.lineHeight ?? 1.6).toFixed(2)}`}>
                         Line height
                       </FieldLabel>
                       <input
                         type="range"
-                        min={1.2}
+                        min={1.25}
                         max={2.1}
                         step={0.05}
-                        value={s.lineHeight ?? 1.55}
+                        value={s.lineHeight ?? 1.6}
                         onChange={(e) => patchStyle({ lineHeight: Number(e.target.value) })}
                         className="w-full accent-[#FF2469]"
                       />
@@ -961,22 +945,10 @@ export function BlockStudioModal({
 
                   <div className="flex flex-wrap gap-1.5">
                     <ToggleChip
-                      active={s.showLineNumbers !== false}
-                      onClick={() => patchStyle({ showLineNumbers: s.showLineNumbers === false })}
-                    >
-                      Line numbers
-                    </ToggleChip>
-                    <ToggleChip
                       active={s.showHeader !== false}
                       onClick={() => patchStyle({ showHeader: s.showHeader === false })}
                     >
                       Header
-                    </ToggleChip>
-                    <ToggleChip
-                      active={s.showLanguage !== false}
-                      onClick={() => patchStyle({ showLanguage: s.showLanguage === false })}
-                    >
-                      Language tag
                     </ToggleChip>
                     <ToggleChip
                       active={s.showCopyButton !== false}
@@ -985,8 +957,8 @@ export function BlockStudioModal({
                       Copy button
                     </ToggleChip>
                     <ToggleChip
-                      active={Boolean(s.wordWrap)}
-                      onClick={() => patchStyle({ wordWrap: !s.wordWrap })}
+                      active={s.wordWrap !== false}
+                      onClick={() => patchStyle({ wordWrap: s.wordWrap === false })}
                     >
                       Word wrap
                     </ToggleChip>

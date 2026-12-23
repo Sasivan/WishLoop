@@ -4,7 +4,12 @@ export function isSafeHttpUrl(raw: string | undefined | null): boolean {
   if (!raw) return false;
   const trimmed = raw.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('/src/assets/')) return true;
+  if (
+    !trimmed.includes('..') &&
+    (trimmed.startsWith('/assets/') || trimmed.startsWith('/src/assets/'))
+  ) {
+    return true;
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
@@ -17,7 +22,12 @@ export function isSafeMediaUrl(raw: string | undefined | null): boolean {
   if (!raw) return false;
   const trimmed = raw.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('/src/assets/')) return true;
+  if (
+    !trimmed.includes('..') &&
+    (trimmed.startsWith('/assets/') || trimmed.startsWith('/src/assets/'))
+  ) {
+    return true;
+  }
   if (
     trimmed.startsWith('/api/media/') &&
     /^\/api\/media\/med_[a-zA-Z0-9_-]{8,64}\.(png|jpg|jpeg|webp|gif|avif|mp4|webm|mp3|wav|ogg|m4a|pdf|txt)$/i.test(

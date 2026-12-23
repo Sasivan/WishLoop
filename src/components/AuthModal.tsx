@@ -285,19 +285,6 @@ export function AuthModal({
             className="pointer-events-none absolute -bottom-16 -right-16 w-64 h-64 rounded-full bg-[#FF4081]/10 dark:bg-[#FF4081]/15 blur-3xl"
           />
 
-          {/* Top Brand Tag */}
-          <div className="relative z-10 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <WishLoopLogo size="sm" alt="WishLoop" />
-              <span className="font-display font-bold tracking-tight text-sm text-zinc-900 dark:text-white uppercase">
-                WISHLOOP
-              </span>
-            </div>
-            <span className="text-[10px] uppercase font-mono tracking-wider text-[#FF2469] font-semibold bg-rose-50/80 dark:bg-[#FF2469]/15 px-2 py-0.5 rounded-full border border-rose-200/60 dark:border-[#FF2469]/30">
-              Workspace
-            </span>
-          </div>
-
           {/* Centerpiece: Infinite Sparkle Logo with Ambient Glow */}
           <div className="relative z-10 my-4 sm:my-auto flex flex-col items-center text-center">
             <div className="relative w-56 h-28 sm:w-64 sm:h-32 flex items-center justify-center">

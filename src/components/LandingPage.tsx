@@ -31,9 +31,14 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { auth } from '../firebase';
+import { DEMO_IMAGES } from '../data/demoImages';
 import { WaveGradientCanvas } from './WaveGradientCanvas';
 import { WishLoopLogo } from './ui/WishLoopLogo';
 
+const FeedbackModal = lazy(() =>
+  import('./FeedbackModal').then((m) => ({ default: m.FeedbackModal }))
+);
 const DecisionMixChart = lazy(() =>
   import('./WishLoopCharts').then((m) => ({ default: m.DecisionMixChart }))
 );
@@ -93,7 +98,7 @@ const STUDIO_ITEMS: DemoPreviewItem[] = [
     frame: 'Graphite Aluminum',
     warranty: '12 years',
     author: 'Maya Lin',
-    image: '/src/assets/images/product_ergonomic_chair_1797437792980.jpg',
+    image: DEMO_IMAGES.aeronChair,
     comments: [
       {
         author: 'Maya Lin',
@@ -117,7 +122,7 @@ const STUDIO_ITEMS: DemoPreviewItem[] = [
     frame: 'Matte Black',
     warranty: '12 years',
     author: 'Liam Patel',
-    image: '/src/assets/images/demo_steelcase_chair_1797935607646.jpg',
+    image: DEMO_IMAGES.steelcaseChair,
     comments: [
       {
         author: 'Liam Patel',
@@ -141,7 +146,7 @@ const STUDIO_ITEMS: DemoPreviewItem[] = [
     frame: 'Graphite · Size B',
     warranty: '12 years',
     author: 'Maya Lin',
-    image: '/src/assets/images/product_ergonomic_chair_1797437792980.jpg',
+    image: DEMO_IMAGES.aeronChair,
     comments: [
       {
         author: 'Maya Lin',
@@ -161,7 +166,7 @@ const STUDIO_ITEMS: DemoPreviewItem[] = [
     frame: 'Polycarbonate',
     warranty: '2 years',
     author: 'Liam Patel',
-    image: '/src/assets/images/demo_autonomous_chair_1797935608134.jpg',
+    image: DEMO_IMAGES.autonomousChair,
     comments: [
       {
         author: 'Liam Patel',
@@ -178,56 +183,56 @@ const DEMO_MARQUEE_ITEMS = [
     visibility: 'Shared',
     title: 'Herman Miller Aeron Ergonomic Chair',
     meta: '$1,445 USD · Shortlisted · store.hermanmiller.com',
-    image: '/src/assets/images/product_ergonomic_chair_1797437792980.jpg',
+    image: DEMO_IMAGES.aeronChair,
   },
   {
     space: 'Studio & Home Upgrades',
     visibility: 'Shared',
     title: 'Steelcase Leap V2 Upholstered',
     meta: '$1,299 USD · Exploring · store.steelcase.com',
-    image: '/src/assets/images/demo_steelcase_chair_1797935607646.jpg',
+    image: DEMO_IMAGES.steelcaseChair,
   },
   {
     space: 'Studio & Home Upgrades',
     visibility: 'Shared',
     title: 'Fellow Stagg EKG Pro Kettle',
     meta: '$195 USD · Finalized · fellowproducts.com',
-    image: '/src/assets/images/product_ceramic_kettle_1797437794074.jpg',
+    image: DEMO_IMAGES.pourKettle,
   },
   {
     space: 'Studio & Home Upgrades',
     visibility: 'Shared',
     title: 'Acaia Pearl S Coffee Scale',
     meta: '$195 USD · Shortlisted · acaia.co',
-    image: '/src/assets/images/demo_coffee_scale_1797935608200.jpg',
+    image: DEMO_IMAGES.coffeeScale,
   },
   {
     space: 'Public Desk & Audio Showcase',
     visibility: 'Public',
     title: 'BenQ ScreenBar Halo Monitor Light',
     meta: '$169 USD · Shortlisted · benq.com',
-    image: '/src/assets/images/demo_monitor_light_1797935608671.jpg',
+    image: DEMO_IMAGES.monitorLight,
   },
   {
     space: 'Public Desk & Audio Showcase',
     visibility: 'Public',
     title: 'Grovemade Merino Wool Felt Desk Pad',
     meta: '$90 USD · Finalized · grovemade.com',
-    image: '/src/assets/images/demo_desk_pad_felt_1797935608563.jpg',
+    image: DEMO_IMAGES.deskPadFelt,
   },
   {
     space: 'Personal Audio Wishlist',
     visibility: 'Private',
     title: 'Sennheiser HD 660S2 Open-Back',
     meta: '$499 USD · Exploring · sennheiser-hearing.com',
-    image: '/src/assets/images/demo_headphones_open_1797935609456.jpg',
+    image: DEMO_IMAGES.studioHeadphones,
   },
   {
     space: 'Studio & Home Upgrades',
     visibility: 'Shared',
     title: 'Keychron Q2 Pro 65% Keyboard',
     meta: '$199 USD · Exploring · keychron.com',
-    image: '/src/assets/images/product_mechanical_keyboard_1797437794265.jpg',
+    image: DEMO_IMAGES.mechKeyboard,
   },
 ];
 
@@ -318,7 +323,7 @@ export function LandingPage({
   onLaunchDemo,
   onToggleTheme,
 }: LandingPageProps) {
-  const [previewMode, setPreviewMode] = useState<PreviewMode>('folder');
+  const [previewMode, setPreviewMode] = useState<PreviewMode>('conversation');
   const [folderFormat, setFolderFormat] = useState<PreviewFolderFormat>('content');
   const [contentSide, setContentSide] = useState<ContentSide>('left');
   const [sortOpen, setSortOpen] = useState(false);
@@ -328,11 +333,12 @@ export function LandingPage({
   const [previewSearch, setPreviewSearch] = useState('');
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [convSplitOpen, setConvSplitOpen] = useState(false);
+  const [convSplitOpen, setConvSplitOpen] = useState(true);
   const [convSelectedId, setConvSelectedId] = useState('aeron');
   const [convTreeSide, setConvTreeSide] = useState<'left' | 'right'>('left');
   const [convShowFolders, setConvShowFolders] = useState(true);
   const [openFaq, setOpenFaq] = useState<string>('01');
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   const heroFrameRef = useRef<HTMLDivElement | null>(null);
   const stripSectionRef = useRef<HTMLDivElement | null>(null);
@@ -1788,7 +1794,7 @@ export function LandingPage({
                   className="w-full text-left rotate-2 hover:rotate-0 transition-transform duration-300 rounded-2xl bg-white dark:bg-[#0C0C0F] border border-zinc-200 dark:border-white/15 overflow-hidden shadow-xl flex flex-row cursor-pointer"
                 >
                   <img
-                    src="/src/assets/images/product_ergonomic_chair_1797437792980.jpg"
+                    src={DEMO_IMAGES.aeronChair}
                     alt="Herman Miller Aeron Size B"
                     referrerPolicy="no-referrer"
                     loading="lazy"
@@ -1863,6 +1869,13 @@ export function LandingPage({
             </button>
             <button
               type="button"
+              onClick={() => setFeedbackOpen(true)}
+              className="hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+            >
+              Feedback
+            </button>
+            <button
+              type="button"
               onClick={onToggleTheme}
               className="hover:text-zinc-900 dark:hover:text-white cursor-pointer"
             >
@@ -1871,6 +1884,18 @@ export function LandingPage({
           </div>
         </div>
       </footer>
+
+      {feedbackOpen && (
+        <Suspense fallback={null}>
+          <FeedbackModal
+            open={feedbackOpen}
+            onClose={() => setFeedbackOpen(false)}
+            user={auth.currentUser}
+            source="homepage"
+            onRequestSignIn={() => (onOpenAuth ? onOpenAuth('signin') : onSignIn())}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

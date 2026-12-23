@@ -366,6 +366,32 @@
         "attachmentRefId", "attachmentRefKind", "replyToId", "replyToAuthor",
         "replyToExcerpt", "reactions", "pinned", "edited", "createdAt", "updatedAt"
       ]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "User feedback submission readable and actionable only by the verified admin account (sasivan177@gmail.com) and readable by its own sender.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorEmail": { "type": "string", "maxLength": 254 },
+        "authorPhoto": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "enum": ["bug", "feature", "ui", "general"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "source": { "type": "string", "enum": ["app", "homepage"] },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved"] },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "authorId", "authorName", "authorEmail", "authorPhoto",
+        "category", "subject", "message", "source", "status",
+        "adminNote", "reviewedBy", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -436,6 +462,10 @@
     "/directChats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/DirectChatMessage" },
       "description": "Messages inside a one-to-one direct chat thread."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "User feedback submissions restricted to the verified admin (sasivan177@gmail.com) and the sender's own history."
     }
   }
 }

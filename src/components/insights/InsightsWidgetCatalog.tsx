@@ -373,9 +373,9 @@ export function InsightsWidgetBody({
       radarData.length >= 3
         ? radarData
         : [
-            { folder: 'Items', Consensus: spaceNodes.length * 10, Engagement: 45 },
-            { folder: 'Replies', Consensus: globalMessages.length * 5, Engagement: 70 },
-            { folder: 'Folders', Consensus: collections.length * 20, Engagement: 55 },
+            { folder: 'Items', Consensus: 0, Engagement: Math.min(100, spaceNodes.length * 10) },
+            { folder: 'Replies', Consensus: 0, Engagement: Math.min(100, globalMessages.length * 5) },
+            { folder: 'Folders', Consensus: 0, Engagement: Math.min(100, collections.length * 20) },
           ];
     return (
       <div className="w-full h-full min-h-[190px]">
